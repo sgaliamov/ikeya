@@ -625,13 +625,13 @@ impl ScoreResult {
             Self::format_max_imbalance(column_balances),
             format!("{:05.2}%", self.hand_switch_ratio() * 100.0),
             Self::format_imbalance(self.hands_imbalance()),
-            format!("{:05.2}%", self.sfs_ratio() * 100.0),
             format!("{:05.2}%", self.inward_ratio() * 100.0),
             format!("{:05.2}%", self.outward_ratio() * 100.0),
             format!("{:05.2}%", self.directional_outward_ratio() * 100.0),
             format!("{:05.2}", self.effort),
             Self::format_imbalance(self.efforts_imbalance()),
             Self::format_imbalance(self.roll_imbalance()),
+            format!("{:05.2}%", self.sfs_ratio() * 100.0),
             format!("{:05.2}", self.mean_streak()),
             Self::format_imbalance(self.streak_imbalance()),
             format!("{:05.2}", self.left_streak()),
@@ -729,7 +729,7 @@ impl ScoreResult {
 
     /// CSV header matching [`to_csv`] column order.
     pub fn csv_header() -> &'static str {
-        "fitness,row_switch_ratio,row_switch_cost_imbalance,max_finger_row_switch_balance,max_column_balance,hand_switch_ratio,hands_imbalance,sfs_ratio,inward_ratio,outward_ratio,directional_outward_ratio,effort,efforts_imbalance,roll_imbalance,mean_streak,streak_imbalance,left_streak,right_streak,left_column_effort_ratio,right_column_effort_ratio,left_column_press_ratio,right_column_press_ratio,column_balance,left_finger_row_switch_ratio,right_finger_row_switch_ratio,finger_row_switch_balance,top_row_effort_ratio,home_row_effort_ratio,bottom_row_effort_ratio,row_balance,left_effort_ratio,right_effort_ratio,left_count_ratio,right_count_ratio,left_effort,right_effort,left_count,right_count,hand_switches,left_row_switch_cost,right_row_switch_cost,left_rolls,right_rolls,inward_count,outward_count,sfs_count,home_row_balance,left_pinky_ratio,left_ring_ratio,left_middle_ratio,left_index_inner_ratio,left_index_outer_ratio,right_pinky_ratio,right_ring_ratio,right_middle_ratio,right_index_inner_ratio,right_index_outer_ratio,left_pinky_row_switch_ratio,left_ring_row_switch_ratio,left_middle_row_switch_ratio,left_index_row_switch_ratio,right_pinky_row_switch_ratio,right_ring_row_switch_ratio,right_middle_row_switch_ratio,right_index_row_switch_ratio,pinky_balance,ring_balance,middle_balance,index_inner_balance,index_outer_balance,pinky_row_switch_balance,ring_row_switch_balance,middle_row_switch_balance,index_row_switch_balance"
+        "fitness,row_switch_ratio,row_switch_cost_imbalance,max_finger_row_switch_balance,max_column_balance,hand_switch_ratio,hands_imbalance,inward_ratio,outward_ratio,directional_outward_ratio,effort,efforts_imbalance,roll_imbalance,sfs_ratio,mean_streak,streak_imbalance,left_streak,right_streak,left_column_effort_ratio,right_column_effort_ratio,left_column_press_ratio,right_column_press_ratio,column_balance,left_finger_row_switch_ratio,right_finger_row_switch_ratio,finger_row_switch_balance,top_row_effort_ratio,home_row_effort_ratio,bottom_row_effort_ratio,row_balance,left_effort_ratio,right_effort_ratio,left_count_ratio,right_count_ratio,left_effort,right_effort,left_count,right_count,hand_switches,left_row_switch_cost,right_row_switch_cost,left_rolls,right_rolls,inward_count,outward_count,sfs_count,home_row_balance,left_pinky_ratio,left_ring_ratio,left_middle_ratio,left_index_inner_ratio,left_index_outer_ratio,right_pinky_ratio,right_ring_ratio,right_middle_ratio,right_index_inner_ratio,right_index_outer_ratio,left_pinky_row_switch_ratio,left_ring_row_switch_ratio,left_middle_row_switch_ratio,left_index_row_switch_ratio,right_pinky_row_switch_ratio,right_ring_row_switch_ratio,right_middle_row_switch_ratio,right_index_row_switch_ratio,pinky_balance,ring_balance,middle_balance,index_inner_balance,index_outer_balance,pinky_row_switch_balance,ring_row_switch_balance,middle_row_switch_balance,index_row_switch_balance"
     }
 
     /// Parse the raw (non-derived) fields from a persisted CSV row, skipping the
@@ -745,15 +745,15 @@ impl ScoreResult {
             6
         };
         let c: Vec<&str> = line.split(',').skip(skip).map(str::trim).collect();
-        // Effort is at index 7 in legacy rows, 9 with inward/outward ratios, or 11 with both maxima.
-        let offset = if !c.get(7)?.ends_with('%') {
+        let is_effort = |index: usize| c.get(index).and_then(|value| value.parse::<f64>().ok());
+        let offset = if is_effort(6).is_some() || is_effort(7).is_some() {
             0
-        } else if !c.get(9)?.ends_with('%') {
+        } else if is_effort(8).is_some() || is_effort(9).is_some() {
             2
         } else {
             4
         };
-        let effort = c.get(7 + offset)?.parse::<f64>().ok()?;
+        let effort = is_effort(6 + offset).or_else(|| is_effort(7 + offset))?;
         Some(ScoreResult {
             fitness: c.first()?.parse().ok()?,
             effort,
@@ -1266,6 +1266,12 @@ mod tests {
         check(&format!("k1, k2, k3, k4, k5, k6, homerow, {csv}"));
 
         let mut old_columns = csv.split(',').collect::<Vec<_>>();
+        let sfs = old_columns.remove(13);
+        old_columns.insert(7, sfs);
+        check(&format!(
+            "k1,k2,k3,k4,k5,k6,homerow,{}",
+            old_columns.join(",")
+        ));
         old_columns.drain(3..5);
         check(&format!(
             "k1,k2,k3,k4,k5,k6,homerow,{}",
@@ -1290,6 +1296,23 @@ mod tests {
         assert_eq!(parsed.effort, s.effort);
         assert_eq!(parsed.left_count, s.left_count);
         assert_eq!(parsed.right_count, s.right_count);
+    }
+
+    #[test]
+    fn csv_places_sfs_ratio_after_roll_imbalance() {
+        let score = ScoreResult {
+            left_count: 10,
+            sfs_count: 2,
+            ..Default::default()
+        };
+        let header = ScoreResult::csv_header().split(',').collect::<Vec<_>>();
+        let csv = score.to_csv();
+        let columns = csv.split(',').collect::<Vec<_>>();
+        let index = header.iter().position(|name| *name == "sfs_ratio").unwrap();
+
+        assert_eq!(header[index - 1], "roll_imbalance");
+        assert_eq!(header[index + 1], "mean_streak");
+        assert_eq!(columns[index], "20.00%");
     }
 
     #[test]
