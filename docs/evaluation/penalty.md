@@ -82,12 +82,14 @@ old asymmetric `(L / R − 1) · 100` formula; their metrics and fitness may be 
 | Config field         | Formula                                                                 |
 | -------------------- | ----------------------------------------------------------------------- |
 | `effortsImbalance`   | `signed_imbalance_percent(left_effort, right_effort)`                   |
-| `handsImbalance`     | `signed_imbalance_percent(left_count, right_count)`                     |
+| `handPressImbalance` | `signed_imbalance_percent(left_count, right_count)`                     |
 | `rollImbalance`      | `signed_imbalance_percent(left_rolls, right_rolls)`                     |
 | `rowSwitchCostImbalance` | `signed_imbalance_percent(left_row_switch_cost, right_row_switch_cost)` |
 | `streakImbalance`    | `signed_imbalance_percent(left_streak, right_streak)`                   |
 
 `streak(count, rolls) = count / (count − rolls)`, `0` if `count <= rolls`.
+
+`handsImbalance` remains accepted as a legacy alias for `handPressImbalance`.
 
 ### Press patterns
 
@@ -140,7 +142,7 @@ ratios, one shared target.
 `pinkyRowSwitchBalance`, `ringRowSwitchBalance`, `middleRowSwitchBalance`,
 `indexRowSwitchBalance` = `delta_pp(left_finger_row_switch_ratio[f], right_finger_row_switch_ratio[f])`, using the unscaled rates. Each side uses its own finger press count; a finger without presses contributes a zero rate. The two index columns count as one finger here.
 
-The nine per-finger balance targets now use the same signed percentage-point differences as CSV `column_balance` and `finger_row_switch_balance`, not relative differences between raw totals. Existing target names and CSV columns are unchanged. Retune old limits and re-score saved layouts before comparing fitness. With `type: max, value: 2`, a gap of 2 points costs the full weight; smaller nonzero gaps still contribute a penalty.
+The nine per-finger balance targets now use the same signed percentage-point differences as CSV `column_effort_balance` and `finger_row_switch_balance`, not relative differences between raw totals. Existing target names are unchanged. Retune old limits and re-score saved layouts before comparing fitness. With `type: max, value: 2`, a gap of 2 points costs the full weight; smaller nonzero gaps still contribute a penalty.
 
 ## Corpus invariance
 

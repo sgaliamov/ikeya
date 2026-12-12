@@ -238,7 +238,7 @@ mod tests {
                 sharpness: 2.0,
                 targets: Targets {
                     efforts_imbalance: Some(target),
-                    hands_imbalance: Some(target),
+                    hand_press_imbalance: Some(target),
                     roll_imbalance: Some(target),
                     row_switch_cost_imbalance: Some(target),
                     streak_imbalance: Some(target),
@@ -263,7 +263,7 @@ mod tests {
 
             for metric in [
                 ScoreResult::efforts_imbalance,
-                ScoreResult::hands_imbalance,
+                ScoreResult::hand_press_imbalance,
                 ScoreResult::roll_imbalance,
                 ScoreResult::row_switch_cost_imbalance,
                 ScoreResult::streak_imbalance,

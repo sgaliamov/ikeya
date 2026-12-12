@@ -419,7 +419,7 @@ mod tests {
         write_plain(&rows, 0, Some(&path), false).unwrap();
         let current = fs::read_to_string(&path).unwrap();
         assert_eq!(current.lines().count(), 3);
-        let previous = current.replace(",max_finger_row_switch_balance,max_column_balance", "");
+        let previous = current.replace(",hand_press_imbalance,", ",hands_imbalance,");
         fs::write(&path, &previous).unwrap();
 
         let error = write_plain(&rows, 0, Some(&path), false).unwrap_err();

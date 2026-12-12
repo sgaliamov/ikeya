@@ -20,8 +20,9 @@ pub struct Targets {
     /// Limit for `efforts_imbalance`: left/right effort asymmetry.
     pub efforts_imbalance: Option<Target>,
 
-    /// Limit for `hands_imbalance`: left/right press-count asymmetry.
-    pub hands_imbalance: Option<Target>,
+    /// Limit for `hand_press_imbalance`: left/right press-count asymmetry.
+    #[serde(alias = "handsImbalance")]
+    pub hand_press_imbalance: Option<Target>,
 
     /// Limit for `roll_imbalance`: left/right roll asymmetry.
     pub roll_imbalance: Option<Target>,
@@ -110,6 +111,15 @@ impl Targets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hand_press_imbalance_accepts_current_and_legacy_names() {
+        for name in ["handPressImbalance", "handsImbalance"] {
+            let json = format!(r#"{{"{name}": {{"type": "max", "value": 5}}}}"#);
+            let targets: Targets = serde_json::from_str(&json).unwrap();
+            assert_eq!(targets.hand_press_imbalance, Some(Target::max(5.0, 1.0)));
+        }
+    }
 
     /// A target set is empty only when every field is absent.
     #[test]

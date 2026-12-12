@@ -148,7 +148,7 @@ keys_1,...,keys_6,name,fitness,row_switch_ratio,...
 | `*_ratio`                                                   | Percent, `05.20%`.                                                                            |
 | `*_imbalance`, `*_balance`                                  | Absolute percent plus side: `←` left heavier, `→` right heavier, `·` even.                    |
 | `*_count`, `hand_switches`, `*_rolls`, `*_row_switch_cost`  | Raw counts.                                                                                   |
-| Grouped (`left_column_effort_ratio`, `column_balance`, ...) | One value per finger, separated by ` │ `. Right hand in physical order (index-outer → pinky). |
+| Grouped (`left_column_effort_ratio`, `column_effort_balance`, ...) | One value per finger, separated by ` │ `. Right hand in physical order (index-outer → pinky). |
 
 `keys_1`..`keys_6` and `name` are layout metadata before the score columns.
 
@@ -157,8 +157,9 @@ keys_1,...,keys_6,name,fitness,row_switch_ratio,...
 | `fitness`                                                                                                                         | Higher is better; final score after effort and penalty.                                                   |
 | `row_switch_ratio`                                                                                                                | Share of same-finger moves that change rows.                                                              |
 | `row_switch_cost_imbalance`                                                                                                       | Left/right skew in same-finger row-switch cost.                                                           |
+| `max_column_effort_balance`                                                                                                       | Largest left/right column effort-share difference, retaining its direction.                               |
 | `hand_switch_ratio`                                                                                                               | Share of transitions that switch hands.                                                                   |
-| `hands_imbalance`                                                                                                                 | Left/right count skew between same-hand bigrams.                                                          |
+| `hand_press_imbalance`                                                                                                            | Left/right press-count imbalance.                                                                         |
 | `sfs_ratio`                                                                                                                       | Share of same-finger skipgrams in the corpus.                                                             |
 | `inward_ratio`                                                                                                                    | Share of same-hand motions moving toward the center of the hand.                                          |
 | `outward_ratio`                                                                                                                   | Share of same-hand motions moving away from the center of the hand.                                       |
@@ -174,7 +175,7 @@ keys_1,...,keys_6,name,fitness,row_switch_ratio,...
 | `right_column_effort_ratio`                                                                                                       | Right-hand column effort shares in physical display order: index-outer, index-inner, middle, ring, pinky. |
 | `left_column_press_ratio`                                                                                                         | Left-hand column press shares.                                                                            |
 | `right_column_press_ratio`                                                                                                        | Right-hand column press shares, display order reversed to match physical layout.                          |
-| `column_balance`                                                                                                                  | Left/right column-balance deltas for the grouped finger columns.                                          |
+| `column_effort_balance`                                                                                                           | Left minus right column effort shares, in percentage points.                                              |
 | `left_finger_row_switch_ratio`                                                                                                    | Left-hand row-switch share by finger, pinky → index.                                                      |
 | `right_finger_row_switch_ratio`                                                                                                   | Right-hand row-switch share by finger, in physical display order.                                         |
 | `finger_row_switch_balance`                                                                                                       | Left/right row-switch balance by finger.                                                                  |

@@ -31,7 +31,7 @@
 //! | `sfs_ratio`          | same-finger skipgram share       |
 //! | `directional_outward_ratio` | outward share among directional rolls |
 //! | `efforts_imbalance`  | left/right effort asymmetry      |
-//! | `hands_imbalance`    | left/right press-count asymmetry |
+//! | `hand_press_imbalance` | left/right press-count asymmetry |
 //! | `roll_imbalance`     | left/right roll asymmetry        |
 //! | `row_switch_cost_imbalance` | left/right same-finger row-switch cost asymmetry |
 //! | `streak_imbalance`   | left/right run-length asymmetry  |
@@ -105,7 +105,7 @@ pub fn penalty(config: &LayoutEvaluatorConfig, r: &ScoreResult) -> f64 {
             r.directional_outward_ratio() * 100.0,
         ),
         (t.efforts_imbalance, r.efforts_imbalance()),
-        (t.hands_imbalance, r.hands_imbalance()),
+        (t.hand_press_imbalance, r.hand_press_imbalance()),
         (t.roll_imbalance, r.roll_imbalance()),
         (t.row_switch_cost_imbalance, r.row_switch_cost_imbalance()),
         (t.streak_imbalance, r.streak_imbalance()),
@@ -453,7 +453,7 @@ mod tests {
                 sfs_ratio: limit(4.0),
                 directional_outward_ratio: limit(40.0),
                 efforts_imbalance: limit(1.0),
-                hands_imbalance: limit(1.0),
+                hand_press_imbalance: limit(1.0),
                 roll_imbalance: limit(1.0),
                 row_switch_cost_imbalance: limit(1.0),
                 streak_imbalance: limit(1.0),

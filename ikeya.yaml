@@ -205,7 +205,7 @@ evaluator:
   effortsImbalance: { type: max, value: 5, weight: 0.75 }
 
   # Left/right press-count asymmetry.
-  handsImbalance: { type: max, value: 5, weight: 0.5 }
+  handPressImbalance: { type: max, value: 5, weight: 0.5 }
 
   # Same-finger row-switch cost / all presses (adjacent row = 1, top <-> bottom = 2).
   rowSwitchRatio: { type: max, value: 5, weight: 0.1 }
@@ -223,7 +223,7 @@ evaluator:
   rollImbalance: { type: max, value: 5, weight: 0.75 }
 
   # Left/right same-finger row-switch cost asymmetry (each switch uses one finger).
-  rowSwitchCostImbalance: { type: max, value: 10, weight: 0.5 }
+  rowSwitchCostImbalance: { type: max, value: 10, weight: 0.75 }
 
   # Left/right streak-length asymmetry.
   streakImbalance: { type: max, value: 10, weight: 0.1 }
