@@ -84,7 +84,7 @@ old asymmetric `(L / R − 1) · 100` formula; their metrics and fitness may be 
 | `effortsImbalance`   | `signed_imbalance_percent(left_effort, right_effort)`                   |
 | `handsImbalance`     | `signed_imbalance_percent(left_count, right_count)`                     |
 | `rollImbalance`      | `signed_imbalance_percent(left_rolls, right_rolls)`                     |
-| `rowSwitchImbalance` | `signed_imbalance_percent(left_row_switch_cost, right_row_switch_cost)` |
+| `rowSwitchCostImbalance` | `signed_imbalance_percent(left_row_switch_cost, right_row_switch_cost)` |
 | `streakImbalance`    | `signed_imbalance_percent(left_streak, right_streak)`                   |
 
 `streak(count, rolls) = count / (count − rolls)`, `0` if `count <= rolls`.

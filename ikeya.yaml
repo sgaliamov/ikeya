@@ -223,7 +223,7 @@ evaluator:
   rollImbalance: { type: max, value: 5, weight: 0.75 }
 
   # Left/right same-finger row-switch cost asymmetry (each switch uses one finger).
-  rowSwitchImbalance: { type: max, value: 10, weight: 0.5 }
+  rowSwitchCostImbalance: { type: max, value: 10, weight: 0.5 }
 
   # Left/right streak-length asymmetry.
   streakImbalance: { type: max, value: 10, weight: 0.1 }

@@ -33,7 +33,7 @@
 //! | `efforts_imbalance`  | left/right effort asymmetry      |
 //! | `hands_imbalance`    | left/right press-count asymmetry |
 //! | `roll_imbalance`     | left/right roll asymmetry        |
-//! | `row_switch_imbalance` | left/right same-finger row-step asymmetry |
+//! | `row_switch_cost_imbalance` | left/right same-finger row-switch cost asymmetry |
 //! | `streak_imbalance`   | left/right run-length asymmetry  |
 //! | `home_row_balance`   | home row left/right balance (absolute value) |
 //! | `pinky_balance`      | left minus right pinky effort share (percentage points) |
@@ -107,7 +107,7 @@ pub fn penalty(config: &LayoutEvaluatorConfig, r: &ScoreResult) -> f64 {
         (t.efforts_imbalance, r.efforts_imbalance()),
         (t.hands_imbalance, r.hands_imbalance()),
         (t.roll_imbalance, r.roll_imbalance()),
-        (t.row_switch_imbalance, r.row_switch_imbalance()),
+        (t.row_switch_cost_imbalance, r.row_switch_cost_imbalance()),
         (t.streak_imbalance, r.streak_imbalance()),
         (t.home_row_balance, r.home_row_balance()),
         (t.top_row_ratio, r.top_row_ratio() * 100.0),
@@ -455,7 +455,7 @@ mod tests {
                 efforts_imbalance: limit(1.0),
                 hands_imbalance: limit(1.0),
                 roll_imbalance: limit(1.0),
-                row_switch_imbalance: limit(1.0),
+                row_switch_cost_imbalance: limit(1.0),
                 streak_imbalance: limit(1.0),
                 top_row_ratio: target(25.0),
                 home_row_ratio: target(60.0),

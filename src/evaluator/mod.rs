@@ -240,7 +240,7 @@ mod tests {
                     efforts_imbalance: Some(target),
                     hands_imbalance: Some(target),
                     roll_imbalance: Some(target),
-                    row_switch_imbalance: Some(target),
+                    row_switch_cost_imbalance: Some(target),
                     streak_imbalance: Some(target),
                     home_row_balance: Some(target),
                     ..Default::default()
@@ -265,7 +265,7 @@ mod tests {
                 ScoreResult::efforts_imbalance,
                 ScoreResult::hands_imbalance,
                 ScoreResult::roll_imbalance,
-                ScoreResult::row_switch_imbalance,
+                ScoreResult::row_switch_cost_imbalance,
                 ScoreResult::streak_imbalance,
                 ScoreResult::home_row_balance,
             ] {

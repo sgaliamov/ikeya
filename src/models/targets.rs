@@ -26,8 +26,8 @@ pub struct Targets {
     /// Limit for `roll_imbalance`: left/right roll asymmetry.
     pub roll_imbalance: Option<Target>,
 
-    /// Limit for `row_switch_imbalance`: left/right row-step asymmetry.
-    pub row_switch_imbalance: Option<Target>,
+    /// Limit for `row_switch_cost_imbalance`: left/right row-switch cost asymmetry.
+    pub row_switch_cost_imbalance: Option<Target>,
 
     /// Limit for `streak_imbalance`: left/right run-length asymmetry.
     pub streak_imbalance: Option<Target>,
