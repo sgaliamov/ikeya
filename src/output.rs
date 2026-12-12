@@ -179,6 +179,8 @@ fn write_plain(
     output_path: Option<&Path>,
     overwrite: bool,
 ) -> Result<()> {
+    use std::io::{BufRead, BufReader};
+
     for (layout, score, _) in layouts.iter().take(to_print) {
         println!("{}", console_row(layout, score));
     }
@@ -189,6 +191,26 @@ fn write_plain(
 
     let is_new =
         overwrite || !path.exists() || path.metadata().map(|m| m.len() == 0).unwrap_or(true);
+    let header = format!(
+        "keys_1,keys_2,keys_3,keys_4,keys_5,keys_6,name,{}",
+        ScoreResult::csv_header()
+    );
+    if !is_new {
+        let existing = fs::File::open(path)
+            .into_diagnostic()
+            .wrap_err("Failed to open layouts file")?;
+        let mut existing_header = String::new();
+        BufReader::new(existing)
+            .read_line(&mut existing_header)
+            .into_diagnostic()
+            .wrap_err("Failed to read layouts header")?;
+        if existing_header.trim_end() != header {
+            return Err(miette::miette!(
+                "Cannot append to {}: incompatible CSV header; use a new output file or re-evaluate the existing layouts first",
+                path.display()
+            ));
+        }
+    }
 
     let mut file = fs::OpenOptions::new()
         .create(true)
@@ -200,13 +222,9 @@ fn write_plain(
         .wrap_err("Failed to open layouts file")?;
 
     if is_new {
-        writeln!(
-            file,
-            "keys_1,keys_2,keys_3,keys_4,keys_5,keys_6,name,{}",
-            ScoreResult::csv_header()
-        )
-        .into_diagnostic()
-        .wrap_err("Failed to write header")?;
+        writeln!(file, "{header}")
+            .into_diagnostic()
+            .wrap_err("Failed to write header")?;
     }
 
     for (layout, score, _) in layouts {
@@ -389,6 +407,24 @@ mod tests {
         let rows = dedup([already_right, canonicalized].into_iter());
 
         assert_eq!(rows.len(), 1);
+    }
+
+    #[test]
+    fn plain_append_preserves_files_with_the_previous_csv_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("output.csv");
+        let (layout, score) = e_left();
+        let rows = [(layout, score, 0)];
+        write_plain(&rows, 0, Some(&path), true).unwrap();
+        write_plain(&rows, 0, Some(&path), false).unwrap();
+        let current = fs::read_to_string(&path).unwrap();
+        assert_eq!(current.lines().count(), 3);
+        let previous = current.replace(",max_finger_row_switch_balance,max_column_balance", "");
+        fs::write(&path, &previous).unwrap();
+
+        let error = write_plain(&rows, 0, Some(&path), false).unwrap_err();
+        assert!(error.to_string().contains("incompatible CSV header"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), previous);
     }
 
     #[test]

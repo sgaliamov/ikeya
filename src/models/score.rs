@@ -572,6 +572,15 @@ impl ScoreResult {
 
     // CSV serialization: (de)serialize rows.
 
+    /// Format the largest absolute imbalance, retaining its direction.
+    fn format_max_imbalance<const N: usize>(imbalances: [f64; N]) -> String {
+        let value = imbalances
+            .into_iter()
+            .max_by(|left, right| left.abs().total_cmp(&right.abs()))
+            .unwrap_or_default();
+        Self::format_imbalance(value)
+    }
+
     /// Format signed delta with directional symbol: negative = right (→), positive = left (←).
     fn format_imbalance(value: f64) -> String {
         let symbol = if value < 0.0 {
@@ -606,10 +615,14 @@ impl ScoreResult {
 
     /// Serialize as a CSV row (no header).
     pub fn to_csv(&self) -> String {
+        let column_balances = self.mirrored_column_balance_deltas();
+        let finger_row_switch_balances = self.mirrored_finger_row_switch_balance_deltas();
         [
             format!("{:.6}", self.fitness),
             format!("{:05.2}%", self.row_switch_ratio() * 100.0),
             Self::format_imbalance(self.row_switch_cost_imbalance()),
+            Self::format_max_imbalance(finger_row_switch_balances),
+            Self::format_max_imbalance(column_balances),
             format!("{:05.2}%", self.hand_switch_ratio() * 100.0),
             Self::format_imbalance(self.hands_imbalance()),
             format!("{:05.2}%", self.sfs_ratio() * 100.0),
@@ -645,7 +658,7 @@ impl ScoreResult {
                 [r[4], r[3], r[2], r[1], r[0]]
             }),
             // Column balances shown as left/right ratio deltas in the same grouped order.
-            Self::format_imbalance_array(&self.mirrored_column_balance_deltas()),
+            Self::format_imbalance_array(&column_balances),
             // Finger row-switch ratios (grouped by hand, right reversed for physical display).
             Self::format_ratio_array(&self.left_finger_row_switch_ratios()),
             Self::format_ratio_array(&{
@@ -653,7 +666,7 @@ impl ScoreResult {
                 [r[3], r[2], r[1], r[0]]
             }),
             // Finger row-switch balances shown as mirrored left/right ratio deltas.
-            Self::format_imbalance_array(&self.mirrored_finger_row_switch_balance_deltas()),
+            Self::format_imbalance_array(&finger_row_switch_balances),
             // Row effort ratios (separate columns)
             format!("{:05.2}%", self.row_effort_ratios()[0].2 * 100.0),
             format!("{:05.2}%", self.row_effort_ratios()[1].2 * 100.0),
@@ -716,7 +729,7 @@ impl ScoreResult {
 
     /// CSV header matching [`to_csv`] column order.
     pub fn csv_header() -> &'static str {
-        "fitness,row_switch_ratio,row_switch_cost_imbalance,hand_switch_ratio,hands_imbalance,sfs_ratio,inward_ratio,outward_ratio,directional_outward_ratio,effort,efforts_imbalance,roll_imbalance,mean_streak,streak_imbalance,left_streak,right_streak,left_column_effort_ratio,right_column_effort_ratio,left_column_press_ratio,right_column_press_ratio,column_balance,left_finger_row_switch_ratio,right_finger_row_switch_ratio,finger_row_switch_balance,top_row_effort_ratio,home_row_effort_ratio,bottom_row_effort_ratio,row_balance,left_effort_ratio,right_effort_ratio,left_count_ratio,right_count_ratio,left_effort,right_effort,left_count,right_count,hand_switches,left_row_switch_cost,right_row_switch_cost,left_rolls,right_rolls,inward_count,outward_count,sfs_count,home_row_balance,left_pinky_ratio,left_ring_ratio,left_middle_ratio,left_index_inner_ratio,left_index_outer_ratio,right_pinky_ratio,right_ring_ratio,right_middle_ratio,right_index_inner_ratio,right_index_outer_ratio,left_pinky_row_switch_ratio,left_ring_row_switch_ratio,left_middle_row_switch_ratio,left_index_row_switch_ratio,right_pinky_row_switch_ratio,right_ring_row_switch_ratio,right_middle_row_switch_ratio,right_index_row_switch_ratio,pinky_balance,ring_balance,middle_balance,index_inner_balance,index_outer_balance,pinky_row_switch_balance,ring_row_switch_balance,middle_row_switch_balance,index_row_switch_balance"
+        "fitness,row_switch_ratio,row_switch_cost_imbalance,max_finger_row_switch_balance,max_column_balance,hand_switch_ratio,hands_imbalance,sfs_ratio,inward_ratio,outward_ratio,directional_outward_ratio,effort,efforts_imbalance,roll_imbalance,mean_streak,streak_imbalance,left_streak,right_streak,left_column_effort_ratio,right_column_effort_ratio,left_column_press_ratio,right_column_press_ratio,column_balance,left_finger_row_switch_ratio,right_finger_row_switch_ratio,finger_row_switch_balance,top_row_effort_ratio,home_row_effort_ratio,bottom_row_effort_ratio,row_balance,left_effort_ratio,right_effort_ratio,left_count_ratio,right_count_ratio,left_effort,right_effort,left_count,right_count,hand_switches,left_row_switch_cost,right_row_switch_cost,left_rolls,right_rolls,inward_count,outward_count,sfs_count,home_row_balance,left_pinky_ratio,left_ring_ratio,left_middle_ratio,left_index_inner_ratio,left_index_outer_ratio,right_pinky_ratio,right_ring_ratio,right_middle_ratio,right_index_inner_ratio,right_index_outer_ratio,left_pinky_row_switch_ratio,left_ring_row_switch_ratio,left_middle_row_switch_ratio,left_index_row_switch_ratio,right_pinky_row_switch_ratio,right_ring_row_switch_ratio,right_middle_row_switch_ratio,right_index_row_switch_ratio,pinky_balance,ring_balance,middle_balance,index_inner_balance,index_outer_balance,pinky_row_switch_balance,ring_row_switch_balance,middle_row_switch_balance,index_row_switch_balance"
     }
 
     /// Parse the raw (non-derived) fields from a persisted CSV row, skipping the
@@ -732,13 +745,13 @@ impl ScoreResult {
             6
         };
         let c: Vec<&str> = line.split(',').skip(skip).map(str::trim).collect();
-        // Detect format by checking if column 7 is a ratio (ends with %) or effort (no %):
-        // Legacy format (before inward/outward columns): column 7 is effort (no %)
-        // New format (with inward/outward columns): column 7 is outward_ratio (ends with %)
-        let offset = if c.get(7).map(|v| v.ends_with('%')).unwrap_or(false) {
-            2 // New format: inward_ratio, outward_ratio, directional_outward_ratio before effort
+        // Effort is at index 7 in legacy rows, 9 with inward/outward ratios, or 11 with both maxima.
+        let offset = if !c.get(7)?.ends_with('%') {
+            0
+        } else if !c.get(9)?.ends_with('%') {
+            2
         } else {
-            0 // Legacy format: directional_outward_ratio before effort
+            4
         };
         let effort = c.get(7 + offset)?.parse::<f64>().ok()?;
         Some(ScoreResult {
@@ -1184,6 +1197,34 @@ mod tests {
     }
 
     #[test]
+    fn csv_places_largest_balance_gaps_after_row_switch_cost_imbalance() {
+        let score = ScoreResult {
+            effort: 100.0,
+            left_column_effort: [4.0, 10.0, 15.0, 20.0, 30.0],
+            right_column_effort: [9.0, 18.0, 12.0, 8.0, 6.0],
+            left_column_count: [0, 0, 0, 4, 6],
+            right_column_count: [0, 0, 0, 4, 6],
+            left_finger_row_switch_cost: [0, 0, 0, 2],
+            right_finger_row_switch_cost: [0, 0, 0, 8],
+            ..Default::default()
+        };
+
+        let header = ScoreResult::csv_header().split(',').collect::<Vec<_>>();
+        let csv = score.to_csv();
+        let columns = csv.split(',').collect::<Vec<_>>();
+
+        assert_eq!(
+            header[2..5],
+            [
+                "row_switch_cost_imbalance",
+                "max_finger_row_switch_balance",
+                "max_column_balance",
+            ]
+        );
+        assert_eq!(columns[3..5], ["060.00%→", "024.00%←"]);
+    }
+
+    #[test]
     fn from_csv_roundtrips_raw_fields() {
         let s = ScoreResult {
             effort: 10.0,
@@ -1220,9 +1261,16 @@ mod tests {
             assert_eq!(parsed.right_row_switch_cost, 3);
         };
 
-        // Old headerless rows (fitness right after keys) and new rows (name column).
-        check(&format!("k1, k2, k3, k4, k5, k6, {}", s.to_csv()));
-        check(&format!("k1, k2, k3, k4, k5, k6, homerow, {}", s.to_csv()));
+        let csv = s.to_csv();
+        check(&format!("k1, k2, k3, k4, k5, k6, {csv}"));
+        check(&format!("k1, k2, k3, k4, k5, k6, homerow, {csv}"));
+
+        let mut old_columns = csv.split(',').collect::<Vec<_>>();
+        old_columns.drain(3..5);
+        check(&format!(
+            "k1,k2,k3,k4,k5,k6,homerow,{}",
+            old_columns.join(",")
+        ));
     }
 
     #[test]

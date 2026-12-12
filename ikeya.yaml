@@ -295,7 +295,7 @@ evaluate:
   input:
     - data/layouts.csv
     # - data/layouts.0.csv
-    # - data/layouts.1.csv
+    - data/layouts.1.csv
     # - data/layouts.2.csv
     # - data/layouts.3.csv
     # - data/layouts.4.csv
@@ -307,8 +307,8 @@ evaluate:
     # - data/layouts.10.csv
     # - data/layouts.11.csv
     # - data/layouts.12.csv
-    # - data/layouts.known.csv
-    # - data/layouts.all.csv
+    - data/layouts.known.csv
+    - data/layouts.candidates.csv
   # Output CSV for scored layouts. Omit to rewrite each input file in place.
   # output: data/layouts.all.csv
   # Number of best layouts printed to stdout.
