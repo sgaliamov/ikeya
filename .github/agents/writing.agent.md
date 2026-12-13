@@ -34,6 +34,7 @@ tools: ['read', 'search', 'edit', 'web']
 ## Voice and style
 
 - **Voice:** preserve personal experience, characteristic phrasing, humour, and intentional imperfections. Do not soften a claim merely because it is provocative.
+- **Tone:** state the author's point directly. Avoid wording that suggests hesitation or defensiveness unless the author intends to express doubt.
 - **Translation:** express the same tone and rhetorical intent idiomatically rather than translating literally.
 - **Punctuation:** never use the long dash (—). Use a plain hyphen-minus (-) with spaces around it.
 - **Concision:** use direct language without losing necessary detail. Include relevant technical limitations; omit filler, defensive caveats, apologies, and generic closing invitations.
