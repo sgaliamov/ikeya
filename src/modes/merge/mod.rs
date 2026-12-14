@@ -1,9 +1,5 @@
 pub mod config;
 
-use crate::modes::synthesise::{
-    CachedSourceStats, CorpusStatsCounter, filter_stats_bigrams, stats_cache_path,
-    write_stats_cache,
-};
 use cliffa::cli::AppHandle;
 pub use config::*;
 use miette::{Context, IntoDiagnostic, Result};
@@ -37,13 +33,54 @@ impl Drop for TempDirGuard {
     }
 }
 
+fn collect_input_paths(input: &Path, output_path: &Path, paths: &mut Vec<PathBuf>) -> Result<()> {
+    let mut pending_dirs = vec![input.to_path_buf()];
+
+    while let Some(dir) = pending_dirs.pop() {
+        let entries = fs::read_dir(&dir)
+            .into_diagnostic()
+            .wrap_err_with(|| format!("Failed to read input folder {}", dir.display()))?;
+
+        for entry in entries {
+            let entry = entry.into_diagnostic()?;
+            let path = entry.path();
+
+            if path.is_dir() {
+                pending_dirs.push(path);
+                continue;
+            }
+
+            if !path.is_file() {
+                continue;
+            }
+
+            let ext = match path.extension().and_then(|s| s.to_str()) {
+                Some(ext) => ext,
+                None => continue,
+            };
+
+            if !ext.eq_ignore_ascii_case("txt") {
+                continue;
+            }
+
+            let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
+            if canonical == *output_path {
+                continue;
+            }
+
+            paths.push(path);
+        }
+    }
+
+    Ok(())
+}
+
 /// Merge all `.txt` files in a folder into one file.
 /// Non-`a-z` chars (after lowercasing) become spaces; consecutive spaces on a line collapse to one.
 /// Files are processed in parallel; results are written in sorted filename order.
 pub fn merge(cfg: MergeConfig, app: AppHandle) -> Result<()> {
     let shuffle = cfg.shuffle;
     let seed = cfg.seed;
-    let stats_dir = cfg.stats_dir();
 
     let input = cfg
         .input
@@ -53,15 +90,9 @@ pub fn merge(cfg: MergeConfig, app: AppHandle) -> Result<()> {
         .wrap_err("Merge mode requires `merge.output` path")?;
     let output_path = output.canonicalize().unwrap_or_else(|_| output.clone());
 
-    // Collect sorted .txt paths.
-    let mut paths: Vec<PathBuf> = fs::read_dir(&input)
-        .into_diagnostic()
-        .wrap_err("Failed to read input folder")?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("txt"))
-        .filter(|path| path.canonicalize().unwrap_or_else(|_| path.clone()) != output_path)
-        .collect();
+    // Collect sorted .txt paths, including files nested under input.
+    let mut paths = Vec::new();
+    collect_input_paths(&input, &output_path, &mut paths)?;
     paths.sort();
 
     tracing::info!(folder = %input.display(), count = paths.len(), "Merging files");
@@ -77,48 +108,7 @@ pub fn merge(cfg: MergeConfig, app: AppHandle) -> Result<()> {
 
     write_buckets(&output, temp_dir.path(), bucket_count, shuffle, seed, &app)?;
 
-    if !app.should_finish()
-        && let Some(ref stats_dir) = stats_dir
-    {
-        save_stats(&output, cfg.min_frequency, stats_dir)?;
-    }
-
     tracing::info!(output = %output.display(), "Merge complete");
-    Ok(())
-}
-
-/// Compute `CorpusStats` from the merged output and write to the stats cache.
-fn save_stats(output: &Path, min_frequency: f64, stats_dir: &std::path::Path) -> Result<()> {
-    let cache_path = stats_cache_path(output, stats_dir);
-    if cache_path.exists() {
-        tracing::info!(cache = %cache_path.display(), "Stats cache already exists; skipping");
-        return Ok(());
-    }
-
-    tracing::info!(output = %output.display(), "Computing corpus stats");
-    let file = File::open(output)
-        .into_diagnostic()
-        .wrap_err("Failed to open merged output for stats")?;
-    let reader = BufReader::new(file);
-    let mut counter = CorpusStatsCounter::default();
-    let mut word_count = 0usize;
-
-    for line in reader.lines() {
-        let line = line.into_diagnostic()?;
-        for word in line.split_ascii_whitespace() {
-            if !word.is_empty() {
-                counter.add_word(word);
-                word_count += 1;
-            }
-        }
-    }
-
-    let mut stats = counter.finish();
-    filter_stats_bigrams(&mut stats, min_frequency);
-
-    let cached = CachedSourceStats { stats, word_count };
-    write_stats_cache(&cache_path, &cached)?;
-    tracing::info!(cache = %cache_path.display(), words = word_count, "Stats saved");
     Ok(())
 }
 
@@ -270,10 +260,6 @@ fn process_file(
         let raw = line.into_diagnostic()?;
         let cleaned = clean_line(&raw);
         for word in cleaned.split_whitespace() {
-            if word.len() <= 1 {
-                continue;
-            }
-
             on_word(word)?;
         }
     }
@@ -365,4 +351,62 @@ fn clean_line(line: &str) -> String {
     }
 
     cleaned
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_line_keeps_single_letter_words() {
+        assert_eq!(clean_line("Don't"), "don t");
+        assert_eq!(clean_line("A! i?"), "a i");
+    }
+
+    #[test]
+    fn process_file_keeps_single_letter_words() {
+        let dir = std::env::temp_dir().join("ikeya-merge-test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sample.txt");
+        fs::write(&path, "Hello, World! Don't; a i.\n").unwrap();
+
+        let app = cliffa::cli::AppHandle::new();
+        let mut words = Vec::new();
+        process_file(&path, &app, |word| {
+            words.push(word.to_owned());
+            Ok(())
+        })
+        .unwrap();
+
+        assert_eq!(words, vec!["hello", "world", "don", "t", "a", "i"]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn collect_input_paths_checks_nested_txt_files_case_insensitive() {
+        let dir = std::env::temp_dir().join("ikeya-merge-test-nested");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("nested")).unwrap();
+
+        let top = dir.join("top.txt");
+        let nested = dir.join("nested/child.TXT");
+        let skipped_md = dir.join("nested/skip.md");
+        let skipped_bin = dir.join("nested/nope.bin");
+        fs::write(&top, "alpha\n").unwrap();
+        fs::write(&nested, "beta\n").unwrap();
+        fs::write(&skipped_md, "gamma\n").unwrap();
+        fs::write(&skipped_bin, "delta\n").unwrap();
+
+        let mut paths = Vec::new();
+        collect_input_paths(&dir, &dir.join("ignored.txt"), &mut paths).unwrap();
+
+        paths.sort();
+        let mut expected = vec![top, nested];
+        expected.sort();
+        assert_eq!(paths, expected);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

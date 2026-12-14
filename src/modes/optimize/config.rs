@@ -1,82 +1,21 @@
 use crate::evaluator::EMPTY_SLOT;
-use crate::models::slot_row;
+use crate::modes::optimize::PlacementConstraints;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Deserialize;
 use std::path::PathBuf;
 
-/// Mirror a left-hand slot (0–14) to its right-hand counterpart (15–29).
-/// Layout:  left 0–14, right 15–29, 5 cols/row, 3 rows.
-/// Formula: `(i / 5) * 5 + (4 - i % 5) + 15`
-fn mirror_slot(i: u8) -> u8 {
-    (i / 5) * 5 + (4 - i % 5) + 15
-}
-
-/// Expand a half-position set (0–14) to both hands (adds mirrored slots 15–29).
-fn expand_half(slots: &[u8]) -> FxHashSet<u8> {
-    slots
-        .iter()
-        .flat_map(|&i| {
-            if i < 15 {
-                [i, mirror_slot(i)].into_iter()
-            } else {
-                [i, i].into_iter() // already full-range; no-op dup, deduped by HashSet
-            }
-        })
-        .collect()
-}
-
-/// Deserialize a `FxHashMap<char, FxHashSet<u8>>` where each value is a list of
-/// half-positions (0–14) that are auto-mirrored to both hands.
-fn de_letter_slot_map<'de, D>(de: D) -> Result<FxHashMap<char, FxHashSet<u8>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let raw: FxHashMap<char, Vec<u8>> = FxHashMap::deserialize(de)?;
-    Ok(raw
-        .into_iter()
-        .map(|(ch, slots)| (ch, expand_half(&slots)))
-        .collect())
-}
-
-/// Column index within a hand (0–4).
-#[inline]
-fn slot_col(slot: u8) -> u8 {
-    slot % 5
-}
-
-/// True when two slots are on the same hand, 1–2 columns apart, and within one row of each other.
-/// Same-column (vertical) pairs are rejected — a roll needs distinct fingers.
-pub fn are_roll_neighbors(a: u8, b: u8) -> bool {
-    let a_hand = a / 15;
-    let b_hand = b / 15;
-    let col_dist = slot_col(a).abs_diff(slot_col(b));
-    a_hand == b_hand && (1..=3).contains(&col_dist) && slot_row(a).abs_diff(slot_row(b)) <= 1
-}
-
-/// Deserialize `["th", "st"]` → `[[t,h],[s,t]]`.
-fn de_rolls<'de, D>(de: D) -> Result<Vec<[char; 2]>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let raw: Vec<String> = Vec::deserialize(de)?;
-    raw.iter()
-        .map(|s| {
-            let mut cs = s.chars();
-            let a = cs
-                .next()
-                .ok_or_else(|| serde::de::Error::custom("empty roll pair"))?;
-            let b = cs
-                .next()
-                .ok_or_else(|| serde::de::Error::custom("roll pair needs 2 chars"))?;
-            Ok([a, b])
-        })
-        .collect()
-}
-
 /// Per-key constraints for optimization.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OptimizationConfig {
+    /// Keyboard JSON used for layout scoring.
+    #[serde(default)]
+    pub keyboard: PathBuf,
+
+    /// Cached corpus stats JSON used for optimization scoring.
+    #[serde(default)]
+    pub corpus_stats: PathBuf,
+
     /// Characters whose physical position is locked: maps char → key index (0-29).
     #[serde(default)]
     pub frozen: FxHashMap<char, u8>,
@@ -86,7 +25,8 @@ pub struct OptimizationConfig {
     pub blocked: FxHashSet<u8>,
 
     /// Per-letter allowed slots (half-positions 0–14, auto-mirrored).
-    /// `{ "a": [0,1,2], "e": [3,4] }` — letters not listed are unconstrained.
+    /// `{ "a": [0,1,2], "e": [3,4], "_": [10,11,12,13] }`.
+    /// `"_"` is normalized to `EMPTY_SLOT`.
     #[serde(default, deserialize_with = "de_letter_slot_map")]
     pub allowed: FxHashMap<char, FxHashSet<u8>>,
 
@@ -100,11 +40,16 @@ pub struct OptimizationConfig {
     #[serde(default)]
     pub right: FxHashSet<char>,
 
-    /// Char pairs that should occupy roll-neighbor slots (same hand, adjacent column, ±1 row).
-    /// Defined as left-hand positions; right hand is symmetric. Both `[a,b]` and `[b,a]` checked.
+    /// Pairs that occupy adjacent keys in one row, using different fingers.
+    /// Disjoint pairs choose independently; overlapping pairs form one group.
     /// Format: `["th", "st"]`.
-    #[serde(default, deserialize_with = "de_rolls")]
-    pub rolls: Vec<[char; 2]>,
+    #[serde(default, deserialize_with = "de_same_side_pairs")]
+    pub pairs: Vec<[char; 2]>,
+
+    /// Letter pairs that may not share a column when stacked vertically on the same hand.
+    /// Format: `["nd", "mb"]`. Entries describe the left hand; the mirrored right hand is checked too.
+    #[serde(default, deserialize_with = "de_same_side_pairs")]
+    pub vertical: Vec<[char; 2]>,
 
     /// Number of independent mutants produced per parent per generation. Default: 10.
     #[serde(default = "default_mutation_count")]
@@ -125,6 +70,102 @@ pub struct OptimizationConfig {
     pub output: Option<PathBuf>,
 }
 
+impl OptimizationConfig {
+    /// Validate and compile placement constraints for optimization.
+    pub fn compile(&self) -> miette::Result<PlacementConstraints> {
+        PlacementConstraints::new(self)
+    }
+
+    /// Validate raw constraint values without rejecting overridden restrictions.
+    pub fn validate(&self) -> miette::Result<()> {
+        let mut frozen_slots = FxHashSet::default();
+        for (&ch, &slot) in &self.frozen {
+            miette::ensure!(
+                ch.is_ascii_lowercase(),
+                "frozen key {ch:?} must be a lowercase letter a-z"
+            );
+            miette::ensure!(slot < 30, "frozen slot {slot} must be in 0..29");
+            miette::ensure!(
+                frozen_slots.insert(slot),
+                "multiple frozen keys use slot {slot}"
+            );
+        }
+        for &slot in &self.blocked {
+            miette::ensure!(slot < 30, "blocked slot {slot} must be in 0..29");
+        }
+        for (&ch, slots) in &self.allowed {
+            let key = normalize_allowed_key(ch);
+            miette::ensure!(
+                key.is_ascii_lowercase() || key == EMPTY_SLOT,
+                "allowed key {ch:?} must be a lowercase letter a-z, '_' or EMPTY_SLOT"
+            );
+            for &slot in slots {
+                miette::ensure!(slot < 30, "allowed slot {slot} must be in 0..29");
+            }
+        }
+        for (side, letters) in [("left", &self.left), ("right", &self.right)] {
+            for &ch in letters {
+                miette::ensure!(
+                    ch.is_ascii_lowercase(),
+                    "{side} key {ch:?} must be a lowercase letter a-z"
+                );
+            }
+        }
+        for &[a, b] in &self.pairs {
+            miette::ensure!(
+                a.is_ascii_lowercase() && b.is_ascii_lowercase() && a != b,
+                "pair {a:?}, {b:?} must contain two distinct lowercase letters a-z"
+            );
+        }
+        for &[a, b] in &self.vertical {
+            miette::ensure!(
+                a.is_ascii_lowercase() && b.is_ascii_lowercase() && a != b,
+                "vertical pair {a:?}, {b:?} must contain two distinct lowercase letters a-z"
+            );
+        }
+        Ok(())
+    }
+
+    /// Check whether placing `ch` at `slot` is permitted.
+    /// Letters with no `allowed` entry are unconstrained.
+    /// Frozen chars always stay at their pinned slot, ignoring `allowed`/side constraints.
+    /// `left`/`right` letters are confined to that hand (slots 0–14 / 15–29).
+    pub fn is_slot_allowed(&self, ch: char, slot: u8) -> bool {
+        if slot >= 30 {
+            return false;
+        }
+        let ch = normalize_allowed_key(ch);
+        if let Some(&frozen_slot) = self.frozen.get(&ch) {
+            return slot == frozen_slot;
+        }
+        if self.left.contains(&ch) && slot >= 15 {
+            return false;
+        }
+        if self.right.contains(&ch) && slot < 15 {
+            return false;
+        }
+
+        self.allowed_slots_contain(ch, slot)
+    }
+
+    /// Check whether `EMPTY_SLOT` is permitted at `slot`.
+    /// Blocked slots are always valid empties.
+    pub fn is_empty_slot_allowed(&self, slot: u8) -> bool {
+        slot < 30 && (self.blocked.contains(&slot) || self.allowed_slots_contain(EMPTY_SLOT, slot))
+    }
+
+    /// Match allowed slots, combining both spellings of the empty-slot key.
+    fn allowed_slots_contain(&self, ch: char, slot: u8) -> bool {
+        let slots = self.allowed.get(&ch);
+        let alias = (ch == EMPTY_SLOT).then(|| self.allowed.get(&'_')).flatten();
+        (slots.is_none() && alias.is_none())
+            || slots
+                .into_iter()
+                .chain(alias)
+                .any(|slots| slots.contains(&slot))
+    }
+}
+
 fn default_mutation_count() -> usize {
     10
 }
@@ -137,83 +178,298 @@ fn default_items_per_group() -> usize {
     6
 }
 
-impl OptimizationConfig {
-    /// Check whether placing `ch` at `slot` is permitted.
-    /// Letters with no `allowed` entry are unconstrained.
-    /// Frozen chars always stay at their pinned slot, ignoring `allowed`/side constraints.
-    /// `left`/`right` letters are confined to that hand (slots 0–14 / 15–29).
-    pub fn is_slot_allowed(&self, ch: char, slot: u8) -> bool {
-        if let Some(&frozen_slot) = self.frozen.get(&ch) {
-            return slot == frozen_slot;
-        }
-        if self.left.contains(&ch) && slot >= 15 {
-            return false;
-        }
-        if self.right.contains(&ch) && slot < 15 {
-            return false;
-        }
+/// Mirror a left-hand slot (0–14) to its right-hand counterpart (15–29).
+/// Layout:  left 0–14, right 15–29, 5 cols/row, 3 rows.
+/// Formula: `(i / 5) * 5 + (4 - i % 5) + 15`
+fn mirror_slot(i: u8) -> u8 {
+    (i / 5) * 5 + (4 - i % 5) + 15
+}
 
-        self.allowed
-            .get(&ch)
-            .is_none_or(|slots| slots.contains(&slot))
-    }
+/// Expand a half-position set (0–14) to both hands (adds mirrored slots 15–29).
+fn expand_half(slots: &[u8]) -> FxHashSet<u8> {
+    slots
+        .iter()
+        .flat_map(|&i| [Some(i), (i < 15).then(|| mirror_slot(i))])
+        .flatten()
+        .collect()
+}
 
-    /// True when every placed char sits on a permitted slot (frozen chars at their
-    /// pins, constrained chars within `allowed`, nothing on blocked slots) AND every
-    /// roll pair occupies roll-neighbor slots.
-    /// Guards against genomes from external sources (seed csv, dump) and starved
-    /// fallback placements that were produced under or drifted from the constraints.
-    pub fn is_genome_valid(&self, genome: &[char]) -> bool {
-        genome.iter().enumerate().all(|(i, &ch)| {
-            let slot = i as u8;
-            // Frozen outranks blocked: a pin on a blocked slot is still valid.
-            ch == EMPTY_SLOT
-                || self.frozen.get(&ch) == Some(&slot)
-                || (!self.blocked.contains(&slot) && self.is_slot_allowed(ch, slot))
-        }) && self.rolls_satisfied(genome)
-    }
-
-    /// True when every roll pair present in `genome` sits on roll-neighbor slots.
-    /// Pairs with a not-yet-placed char are skipped (mid-placement tolerance).
-    /// Catches split pairs that the layered placement could not seat as neighbors
-    /// and foreign genomes injected under different roll constraints.
-    pub fn rolls_satisfied(&self, genome: &[char]) -> bool {
-        self.rolls.iter().all(|&[a, b]| {
-            match (
-                genome.iter().position(|&c| c == a),
-                genome.iter().position(|&c| c == b),
-            ) {
-                (Some(ia), Some(ib)) => are_roll_neighbors(ia as u8, ib as u8),
-                _ => true,
+/// Deserialize a `FxHashMap<char, FxHashSet<u8>>` where each value is a list of
+/// half-positions (0–14) that are auto-mirrored to both hands.
+fn de_letter_slot_map<'de, D>(de: D) -> Result<FxHashMap<char, FxHashSet<u8>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw: FxHashMap<char, Vec<u8>> = FxHashMap::deserialize(de)?;
+    let mut out = FxHashMap::default();
+    for (ch, slots) in raw {
+        let key = normalize_allowed_key(ch);
+        for &slot in &slots {
+            if let Some(msg) = allowed_slot_error(slot) {
+                return Err(serde::de::Error::custom(msg));
             }
-        })
-    }
-
-    /// Pre-compute derived lookups that are hot in the generator loop.
-    pub fn cache(&self) -> OptimizationCache {
-        OptimizationCache {
-            frozen_slots: self.frozen.values().copied().collect(),
-            frozen_chars: self.frozen.keys().copied().collect(),
-            roll_partner: self
-                .rolls
-                .iter()
-                .flat_map(|&[a, b]| [(a, b), (b, a)])
-                .collect(),
         }
+        out.entry(key)
+            .or_insert_with(FxHashSet::default)
+            .extend(expand_half(&slots));
+    }
+    Ok(out)
+}
+
+/// Normalize the user-facing empty-slot alias.
+#[inline]
+fn normalize_allowed_key(ch: char) -> char {
+    if ch == '_' { EMPTY_SLOT } else { ch }
+}
+
+/// Validate a half-slot from `allowed`: 0..14 accepted, 15..29 rejected as mirrored-only,
+/// and 30+ rejected as out of range.
+fn allowed_slot_error(slot: u8) -> Option<String> {
+    if slot >= 30 {
+        Some(format!("allowed slot {slot} must be in 0..29"))
+    } else if slot >= 15 {
+        Some(format!("allowed slot {slot} must be in 0..14"))
+    } else {
+        None
     }
 }
 
-/// Pre-computed lookups derived from [`OptimizationConfig`]; build once per run via [`OptimizationConfig::cache`].
-#[derive(Debug, Clone)]
-pub struct OptimizationCache {
-    pub frozen_slots: FxHashSet<u8>,
-    pub frozen_chars: FxHashSet<char>,
-    pub roll_partner: FxHashMap<char, char>,
+/// Deserialize `["th", "st"]` → `[[t,h],[s,t]]`.
+fn de_same_side_pairs<'de, D>(de: D) -> Result<Vec<[char; 2]>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw: Vec<String> = Vec::deserialize(de)?;
+    raw.iter()
+        .map(|s| {
+            let mut cs = s.chars();
+            let a = cs
+                .next()
+                .ok_or_else(|| serde::de::Error::custom("empty same-side pair"))?;
+            let b = cs
+                .next()
+                .ok_or_else(|| serde::de::Error::custom("same-side pair needs 2 chars"))?;
+            if cs.next().is_some() || !a.is_ascii_lowercase() || !b.is_ascii_lowercase() || a == b {
+                return Err(serde::de::Error::custom(
+                    "same-side pair must contain exactly two distinct lowercase letters a-z",
+                ));
+            }
+            Ok([a, b])
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn complete_validation_rejects_missing_letters() {
+        assert!(
+            !OptimizationConfig::default()
+                .compile()
+                .unwrap()
+                .is_genome_valid(&[EMPTY_SLOT; 30])
+        );
+    }
+
+    #[test]
+    fn pair_parser_rejects_extra_characters() {
+        assert!(serde_json::from_str::<OptimizationConfig>(r#"{"pairs":["the"]}"#).is_err());
+    }
+
+    #[test]
+    fn obsolete_rolls_setting_is_rejected() {
+        assert!(serde_json::from_str::<OptimizationConfig>(r#"{"rolls":["th"]}"#).is_err());
+    }
+
+    #[test]
+    fn unknown_optimization_setting_is_rejected() {
+        assert!(serde_json::from_str::<OptimizationConfig>(r#"{"same_side":["th"]}"#).is_err());
+    }
+
+    #[test]
+    fn validation_accepts_boundary_slots_and_empty_aliases() {
+        let cfg = OptimizationConfig {
+            frozen: [('a', 0), ('z', 29)].into_iter().collect(),
+            blocked: [0, 29].into_iter().collect(),
+            allowed: [
+                ('a', [0, 14].into_iter().collect()),
+                ('z', [0, 14].into_iter().collect()),
+                ('_', [0, 14].into_iter().collect()),
+                (EMPTY_SLOT, [0, 14].into_iter().collect()),
+            ]
+            .into_iter()
+            .collect(),
+            left: ['a'].into_iter().collect(),
+            right: ['z'].into_iter().collect(),
+            pairs: vec![['a', 'z']],
+            ..Default::default()
+        };
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn validation_rejects_out_of_range_slots() {
+        for slot in [30, u8::MAX] {
+            let cfg = OptimizationConfig {
+                allowed: [('a', [slot].into_iter().collect())].into_iter().collect(),
+                ..Default::default()
+            };
+            let err = cfg.validate().unwrap_err().to_string();
+            assert!(
+                err.contains(&format!("allowed slot {slot} must be in 0..29")),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn validation_rejects_duplicate_frozen_slots() {
+        let cfg = OptimizationConfig {
+            frozen: [('a', 0), ('b', 0)].into_iter().collect(),
+            ..Default::default()
+        };
+        assert!(cfg.validate().is_err());
+        assert!(cfg.compile().is_err());
+    }
+
+    #[test]
+    fn validation_rejects_nonletters_in_frozen_and_sides() {
+        for ch in ['A', '1', '_', EMPTY_SLOT, 'é'] {
+            let configs = [
+                OptimizationConfig {
+                    frozen: [(ch, 0)].into_iter().collect(),
+                    ..Default::default()
+                },
+                OptimizationConfig {
+                    left: [ch].into_iter().collect(),
+                    ..Default::default()
+                },
+                OptimizationConfig {
+                    right: [ch].into_iter().collect(),
+                    ..Default::default()
+                },
+            ];
+            for cfg in configs {
+                assert!(cfg.validate().is_err(), "{cfg:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn validation_rejects_invalid_allowed_keys() {
+        for ch in ['A', '1', ' ', 'é'] {
+            let cfg = OptimizationConfig {
+                allowed: [(ch, [0].into_iter().collect())].into_iter().collect(),
+                ..Default::default()
+            };
+            assert!(cfg.validate().is_err(), "{ch:?}");
+        }
+    }
+
+    #[test]
+    fn validation_accepts_overridden_and_globally_conflicting_constraints() {
+        let cfg = OptimizationConfig {
+            frozen: [('a', 29)].into_iter().collect(),
+            blocked: (0..30).collect(),
+            allowed: [('a', FxHashSet::default()), ('b', FxHashSet::default())]
+                .into_iter()
+                .collect(),
+            left: ['a', 'b'].into_iter().collect(),
+            right: ['a', 'b'].into_iter().collect(),
+            ..Default::default()
+        };
+        assert!(cfg.validate().is_ok());
+        assert!(cfg.is_slot_allowed('a', 29));
+    }
+
+    #[test]
+    fn validation_rejects_malformed_same_side_pairs() {
+        for pair in [['a', 'a'], ['A', 'b'], ['a', '_'], ['a', 'é'], ['`', 'a']] {
+            let cfg = OptimizationConfig {
+                pairs: vec![pair],
+                ..Default::default()
+            };
+            assert!(cfg.validate().is_err(), "{pair:?}");
+        }
+    }
+
+    #[test]
+    fn duplicate_and_reversed_pairs_are_valid() {
+        let cfg: OptimizationConfig =
+            serde_json::from_str(r#"{"pairs":["th","ht","th"]}"#).unwrap();
+        assert_eq!(cfg.pairs, vec![['t', 'h'], ['h', 't'], ['t', 'h']]);
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn pairs_field_accepts_same_finger_constraints() {
+        let cfg: OptimizationConfig = serde_json::from_str(r#"{"pairs":["th","st"]}"#).unwrap();
+        assert_eq!(cfg.pairs, vec![['t', 'h'], ['s', 't']]);
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn pair_parser_rejects_malformed_pairs() {
+        for pair in ["", "t", "tt", "Th", "té", "_h", "`h", "th "] {
+            let json = serde_json::json!({ "pairs": [pair] });
+            assert!(
+                serde_json::from_value::<OptimizationConfig>(json).is_err(),
+                "{pair:?}"
+            );
+        }
+        for value in [
+            serde_json::json!(null),
+            serde_json::json!(["t", "h"]),
+            serde_json::json!(7),
+        ] {
+            let json = serde_json::json!({ "pairs": [value] });
+            assert!(serde_json::from_value::<OptimizationConfig>(json).is_err());
+        }
+    }
+
+    #[test]
+    fn allowed_parser_rejects_out_of_range_slots_before_expansion() {
+        for slot in [15, 29] {
+            for ch in ["a", "_", "`"] {
+                let json = serde_json::json!({ "allowed": { ch: [slot] } });
+                let err = serde_json::from_value::<OptimizationConfig>(json)
+                    .unwrap_err()
+                    .to_string();
+                assert!(
+                    err.contains(&format!("allowed slot {slot} must be in 0..14")),
+                    "{err}"
+                );
+            }
+        }
+        for slot in [30, 255] {
+            for ch in ["a", "_", "`"] {
+                let json = serde_json::json!({ "allowed": { ch: [slot] } });
+                let err = serde_json::from_value::<OptimizationConfig>(json)
+                    .unwrap_err()
+                    .to_string();
+                assert!(
+                    err.contains(&format!("allowed slot {slot} must be in 0..29")),
+                    "{err}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn slot_parsers_reject_invalid_numbers() {
+        for slot in [-1, 256] {
+            let inputs = [
+                serde_json::json!({ "frozen": { "a": slot } }),
+                serde_json::json!({ "blocked": [slot] }),
+                serde_json::json!({ "allowed": { "a": [slot] } }),
+            ];
+            for json in inputs {
+                assert!(serde_json::from_value::<OptimizationConfig>(json).is_err());
+            }
+        }
+    }
 
     #[test]
     fn mirror_slot_maps_correctly() {
@@ -236,6 +492,67 @@ mod tests {
         let cfg = OptimizationConfig::default();
         assert!(cfg.is_slot_allowed('a', 0));
         assert!(cfg.is_slot_allowed('z', 29));
+        assert!(cfg.is_empty_slot_allowed(0));
+    }
+
+    #[test]
+    fn slot_helpers_reject_out_of_bounds_even_with_overrides() {
+        for slot in [30, u8::MAX] {
+            let mut cfg = OptimizationConfig::default();
+            assert!(!cfg.is_slot_allowed('a', slot));
+            assert!(!cfg.is_empty_slot_allowed(slot));
+            cfg.frozen.insert('a', slot);
+            cfg.blocked.insert(slot);
+            cfg.allowed.insert(EMPTY_SLOT, [slot].into_iter().collect());
+            assert!(!cfg.is_slot_allowed('a', slot));
+            assert!(!cfg.is_slot_allowed('_', slot));
+            assert!(!cfg.is_empty_slot_allowed(slot));
+        }
+    }
+
+    #[test]
+    fn empty_slot_helpers_normalize_direct_aliases() {
+        for json in [r#"{"allowed":{"_":[14]}}"#, r#"{"allowed":{"`":[14]}}"#] {
+            let cfg: OptimizationConfig = serde_json::from_str(json).unwrap();
+            assert!(!cfg.allowed.contains_key(&'_'));
+            assert_eq!(cfg.allowed[&EMPTY_SLOT], [14, 25].into_iter().collect());
+            for ch in ['_', EMPTY_SLOT] {
+                assert!(cfg.is_slot_allowed(ch, 14));
+                assert!(cfg.is_slot_allowed(ch, 25));
+                assert!(!cfg.is_slot_allowed(ch, 0));
+            }
+            assert!(cfg.is_empty_slot_allowed(14));
+            assert!(cfg.is_empty_slot_allowed(25));
+            assert!(!cfg.is_empty_slot_allowed(0));
+        }
+    }
+
+    #[test]
+    fn empty_slot_helpers_union_direct_aliases() {
+        let cfg = OptimizationConfig {
+            allowed: [(EMPTY_SLOT, expand_half(&[0, 14]))].into_iter().collect(),
+            ..Default::default()
+        };
+        for slot in [0, 14, 19, 25] {
+            assert!(cfg.is_slot_allowed('_', slot));
+            assert!(cfg.is_slot_allowed(EMPTY_SLOT, slot));
+            assert!(cfg.is_empty_slot_allowed(slot));
+        }
+        assert!(!cfg.is_slot_allowed('_', 1));
+        assert!(!cfg.is_empty_slot_allowed(1));
+    }
+
+    #[test]
+    fn blocked_slots_override_empty_allowed_slots() {
+        for key in ['_', EMPTY_SLOT] {
+            let cfg = OptimizationConfig {
+                blocked: [0].into_iter().collect(),
+                allowed: [(key, FxHashSet::default())].into_iter().collect(),
+                ..Default::default()
+            };
+            assert!(cfg.is_empty_slot_allowed(0));
+            assert!(!cfg.is_empty_slot_allowed(1));
+        }
     }
 
     #[test]
@@ -299,18 +616,6 @@ mod tests {
     }
 
     #[test]
-    fn genome_validity_rejects_wrong_side() {
-        let mut cfg = OptimizationConfig::default();
-        cfg.right.insert('o');
-        let mut g = vec![EMPTY_SLOT; 30];
-        g[20] = 'o';
-        assert!(cfg.is_genome_valid(&g));
-        g[20] = EMPTY_SLOT;
-        g[5] = 'o'; // left hand → violates right pin
-        assert!(!cfg.is_genome_valid(&g));
-    }
-
-    #[test]
     fn deserialize_side_maps() {
         let json = r#"{"left": ["a","s"], "right": ["o","e"]}"#;
         let cfg: OptimizationConfig = serde_json::from_str(json).unwrap();
@@ -321,76 +626,13 @@ mod tests {
     }
 
     #[test]
-    fn genome_validity_checks_allowed_and_blocked() {
-        let mut cfg = OptimizationConfig::default();
-        cfg.allowed.insert('a', [0u8, 1].into_iter().collect());
-        cfg.blocked.insert(29);
-
-        let mut g = vec![EMPTY_SLOT; 30];
-        g[0] = 'a';
-        g[5] = 'b';
-        assert!(cfg.is_genome_valid(&g));
-
-        g[2] = 'a'; // second 'a' on disallowed slot
-        assert!(!cfg.is_genome_valid(&g));
-
-        g[2] = EMPTY_SLOT;
-        g[29] = 'b'; // blocked slot occupied
-        assert!(!cfg.is_genome_valid(&g));
-
-        g[29] = EMPTY_SLOT; // empty blocked slot is fine
-        assert!(cfg.is_genome_valid(&g));
-    }
-
-    #[test]
     fn frozen_pin_outranks_blocked() {
         let mut cfg = OptimizationConfig::default();
         cfg.frozen.insert('f', 29);
         cfg.blocked.insert(29);
 
-        let mut g = vec![EMPTY_SLOT; 30];
-        g[29] = 'f'; // pinned on blocked slot — frozen wins
-        assert!(cfg.is_genome_valid(&g));
-
-        g[29] = 'x'; // non-frozen char on blocked slot still invalid
-        assert!(!cfg.is_genome_valid(&g));
-    }
-
-    #[test]
-    fn rolls_satisfied_true_for_neighbors() {
-        let cfg = OptimizationConfig {
-            rolls: vec![['t', 'h']],
-            ..Default::default()
-        };
-        let mut g = vec![EMPTY_SLOT; 30];
-        g[3] = 't';
-        g[4] = 'h'; // same row, adjacent col → neighbors
-        assert!(cfg.rolls_satisfied(&g));
-        assert!(cfg.is_genome_valid(&g));
-    }
-
-    #[test]
-    fn rolls_satisfied_false_for_split_pair() {
-        let cfg = OptimizationConfig {
-            rolls: vec![['t', 'h']],
-            ..Default::default()
-        };
-        let mut g = vec![EMPTY_SLOT; 30];
-        g[0] = 't';
-        g[4] = 'h'; // col dist 4 → not neighbors
-        assert!(!cfg.rolls_satisfied(&g));
-        assert!(!cfg.is_genome_valid(&g)); // guard rejects split roll
-    }
-
-    #[test]
-    fn rolls_satisfied_skips_absent_char() {
-        let cfg = OptimizationConfig {
-            rolls: vec![['t', 'h']],
-            ..Default::default()
-        };
-        let mut g = vec![EMPTY_SLOT; 30];
-        g[0] = 't'; // 'h' absent → nothing to violate yet
-        assert!(cfg.rolls_satisfied(&g));
+        assert!(cfg.is_slot_allowed('f', 29));
+        assert!(!cfg.is_slot_allowed('f', 0));
     }
 
     #[test]
@@ -405,44 +647,64 @@ mod tests {
     }
 
     #[test]
-    fn are_roll_neighbors_adjacent_col_same_row() {
-        // slots 3 and 4: same row 0, col dist 1 → neighbors
-        assert!(are_roll_neighbors(3, 4));
-        // slots 2 and 4: same row 0, col dist 2 → neighbors
-        assert!(are_roll_neighbors(2, 4));
-        // slots 4 and 4: same slot, col dist 0 → not neighbors
-        assert!(!are_roll_neighbors(4, 4));
-        // slots 0 and 4: same row 0, col dist 4 → not neighbors
-        assert!(!are_roll_neighbors(0, 4));
-    }
-
-    #[test]
-    fn are_roll_neighbors_adjacent_col_adjacent_row() {
-        // slot 3 (row 0, col 3) and slot 9 (row 1, col 4) → neighbors
-        assert!(are_roll_neighbors(3, 9));
-        // slot 3 (row 0, col 3) and slot 10 (row 2, col 0) → not neighbors (2 rows apart)
-        assert!(!are_roll_neighbors(3, 10));
-    }
-
-    #[test]
-    fn are_roll_neighbors_cross_hand_rejected() {
-        // slot 4 (left index) and slot 15 (right index) → different hands
-        assert!(!are_roll_neighbors(4, 15));
-    }
-
-    #[test]
-    fn are_roll_neighbors_vertical_rejected() {
-        // slot 4 (row 0, col 4) and slot 9 (row 1, col 4) → same column → not a roll
-        assert!(!are_roll_neighbors(4, 9));
-        // slot 0 (row 0, col 0) and slot 5 (row 1, col 0) → same column → not a roll
-        assert!(!are_roll_neighbors(0, 5));
-    }
-
-    #[test]
-    fn deserialize_rolls() {
-        let json = r#"{"rolls": ["th", "st"]}"#;
+    fn deserialize_allowed_map_normalizes_underscore_to_empty_slot() {
+        let json = r#"{"allowed": {"_": [0, 4]}}"#;
         let cfg: OptimizationConfig = serde_json::from_str(json).unwrap();
-        assert_eq!(cfg.rolls, vec![['t', 'h'], ['s', 't']]);
+        let empty_slots = &cfg.allowed[&EMPTY_SLOT];
+        assert!(empty_slots.contains(&0));
+        assert!(empty_slots.contains(&19));
+        assert!(empty_slots.contains(&4));
+        assert!(empty_slots.contains(&15));
+        assert!(!empty_slots.contains(&14));
+        assert_eq!(
+            cfg.allowed[&EMPTY_SLOT],
+            [0, 19, 4, 15].into_iter().collect()
+        );
+    }
+
+    #[test]
+    fn deserialize_allowed_map_unions_empty_aliases() {
+        let cfg: OptimizationConfig =
+            serde_json::from_str(r#"{"allowed":{"_": [0], "`": [14]}}"#).unwrap();
+        assert!(!cfg.allowed.contains_key(&'_'));
+        assert_eq!(
+            cfg.allowed[&EMPTY_SLOT],
+            [0, 19, 14, 25].into_iter().collect()
+        );
+    }
+
+    #[test]
+    fn deserialize_allowed_map_rejects_mirrored_only_indices() {
+        for slot in [15, 20, 29] {
+            for ch in ["a", "_", "`"] {
+                let json = serde_json::json!({ "allowed": { ch: [slot] } });
+                let err = serde_json::from_value::<OptimizationConfig>(json)
+                    .unwrap_err()
+                    .to_string();
+                assert!(
+                    err.contains(&format!("allowed slot {slot} must be in 0..14")),
+                    "{err}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn empty_slot_helper_checks_allowed() {
+        let mut cfg = OptimizationConfig::default();
+        cfg.allowed.insert(EMPTY_SLOT, expand_half(&[0, 14]));
+        assert!(cfg.is_empty_slot_allowed(0));
+        assert!(cfg.is_empty_slot_allowed(14));
+        assert!(cfg.is_empty_slot_allowed(19));
+        assert!(cfg.is_empty_slot_allowed(25));
+        assert!(!cfg.is_empty_slot_allowed(1));
+    }
+
+    #[test]
+    fn deserialize_pairs() {
+        let json = r#"{"pairs": ["th", "st"]}"#;
+        let cfg: OptimizationConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(cfg.pairs, vec![['t', 'h'], ['s', 't']]);
     }
 
     #[test]
@@ -450,5 +712,19 @@ mod tests {
         let json = r#"{"itemsPerGroup": 3}"#;
         let cfg: OptimizationConfig = serde_json::from_str(json).unwrap();
         assert_eq!(cfg.items_per_group, 3);
+    }
+
+    #[test]
+    fn numeric_defaults_are_unchanged() {
+        let defaults = OptimizationConfig::default();
+        assert_eq!(defaults.mutation_count, 0);
+        assert_eq!(defaults.max_groups, 0);
+        assert_eq!(defaults.items_per_group, 0);
+
+        let parsed: OptimizationConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(parsed.mutation_count, 10);
+        assert_eq!(parsed.max_groups, 10);
+        assert_eq!(parsed.items_per_group, 6);
+        assert!(parsed.validate().is_ok());
     }
 }

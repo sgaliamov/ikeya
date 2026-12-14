@@ -134,7 +134,7 @@ pub fn write_report_csv(path: &Path, state: &RankState, tiers: &Tiers) -> Result
         for row in 0..3u8 {
             let mut blocks = vec![
                 (0..5u8)
-                    .map(|col| format!("{:.2}", effort_of(row * 5 + col)))
+                    .map(|col| format!("{:05.2}", effort_of(row * 5 + col)))
                     .collect::<Vec<_>>()
                     .join(","),
             ];
@@ -180,14 +180,14 @@ pub fn write_report_csv(path: &Path, state: &RankState, tiers: &Tiers) -> Result
             (0..5u8)
                 .map(|col| {
                     format!(
-                        "{:.2}",
+                        "{:05.2}",
                         tiers.efforts[grid[(row * 5 + col) as usize][(row * 5 + col) as usize]]
                     )
                 })
                 .collect::<Vec<_>>()
                 .join(","),
             (0..5u8)
-                .map(|col| format!("{:.2}", merged_efforts[(row * 5 + col) as usize]))
+                .map(|col| format!("{:05.2}", merged_efforts[(row * 5 + col) as usize]))
                 .collect::<Vec<_>>()
                 .join(",")
         );
@@ -579,7 +579,7 @@ mod tests {
         let cfg = RankConfig::default();
         let tiers = tiers(&state, &cfg);
 
-        let dir = std::env::temp_dir().join("keyvolve-rank-out-test");
+        let dir = std::env::temp_dir().join("ikeya-rank-out-test");
         std::fs::create_dir_all(&dir).unwrap();
         let json = dir.join("generated/json/keyboard.json");
         write_keyboard_json(&json, &state, &tiers).unwrap();
@@ -739,7 +739,7 @@ mod tests {
         let cfg = RankConfig::default();
         let tiers = tiers(&state, &cfg);
 
-        let dir = std::env::temp_dir().join("keyvolve-rank-bigram-export-test");
+        let dir = std::env::temp_dir().join("ikeya-rank-bigram-export-test");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("keyboard.bigrams.csv");
         write_bigrams_csv(&path, &state, &tiers).unwrap();

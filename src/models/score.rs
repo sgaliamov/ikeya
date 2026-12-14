@@ -1,7 +1,4 @@
-use crate::evaluator::{LayoutEvaluatorConfig, TermReport};
-use crate::models::Target;
-
-/// Full breakdown of a scoring pass over a word or corpus.
+/// Metrics from a scoring pass over a word or corpus.
 #[derive(Debug, Clone, Default)]
 pub struct ScoreResult {
     /// Total raw effort before corpus-level penalties.
@@ -22,13 +19,23 @@ pub struct ScoreResult {
     /// Same-hand bigrams fully on the right (both keys right).
     pub right_rolls: u64,
 
+    /// Same-hand, different-finger bigrams moving toward hand center.
+    pub inward_count: u64,
+
+    /// Same-hand, different-finger bigrams moving away from hand center.
+    pub outward_count: u64,
+
+    /// Same-finger skipgrams: key 1 and key 3 share a finger with one intervening key.
+    pub sfs_count: u64,
+
     /// Hand switches between consecutive presses.
     pub hand_switches: u64,
 
-    /// Weighted row-switch cost on the left hand: adjacent-row move = 1, jump-over-row = 2.
+    /// Weighted same-finger row-switch cost on the left hand: adjacent-row move = 1,
+    /// jump-over-row = 2. Zero if the next press uses a different finger.
     pub left_row_switch_cost: u64,
 
-    /// Weighted row-switch cost on the right hand.
+    /// Weighted same-finger row-switch cost on the right hand.
     pub right_row_switch_cost: u64,
 
     /// Effort accumulated on the left hand.
@@ -49,6 +56,12 @@ pub struct ScoreResult {
 
     /// Press count by right-hand column, finger order: pinky → index-outer, 5 slots.
     pub right_column_count: [u64; 5],
+
+    /// Weighted row-switch cost by left-hand finger, pinky → index (merged inner+outer).
+    pub left_finger_row_switch_cost: [u64; 4],
+
+    /// Weighted row-switch cost by right-hand finger, pinky → index (merged inner+outer).
+    pub right_finger_row_switch_cost: [u64; 4],
 
     /// Effort by left-hand row: top, home, bottom.
     pub left_row_effort: [f64; 3],
@@ -102,142 +115,6 @@ impl ScoreResult {
         }
 
         score
-    }
-
-    /// Per-metric penalty diagnostics for a scored layout, worst first.
-    pub fn breakdown(&self, config: &LayoutEvaluatorConfig) -> Vec<TermReport> {
-        let t = config.targets;
-        let report = |name: &'static str, target: Target, value: f64| {
-            let deviation = target.deviation(value);
-            TermReport {
-                name,
-                value,
-                goal: target.value,
-                deviation,
-                cost: target.weight * deviation.powf(config.sharpness),
-                pressure: target.weight * config.sharpness * deviation.powf(config.sharpness - 1.0)
-                    / target.norm(),
-            }
-        };
-
-        let mut terms = [
-            (
-                "row_switch_ratio",
-                t.row_switch_ratio,
-                self.row_switch_ratio() * 100.0,
-            ),
-            (
-                "hand_switch_ratio",
-                t.hand_switch_ratio,
-                self.hand_switch_ratio() * 100.0,
-            ),
-            (
-                "efforts_imbalance",
-                t.efforts_imbalance,
-                self.efforts_imbalance(),
-            ),
-            ("hands_imbalance", t.hands_imbalance, self.hands_imbalance()),
-            ("roll_imbalance", t.roll_imbalance, self.roll_imbalance()),
-            (
-                "row_switch_imbalance",
-                t.row_switch_imbalance,
-                self.row_switch_imbalance(),
-            ),
-            (
-                "streak_imbalance",
-                t.streak_imbalance,
-                self.streak_imbalance(),
-            ),
-            (
-                "home_row_balance",
-                t.home_row_balance,
-                self.home_row_balance(),
-            ),
-            (
-                "top_row_ratio",
-                t.top_row_ratio,
-                self.top_row_ratio() * 100.0,
-            ),
-            (
-                "home_row_ratio",
-                t.home_row_ratio,
-                self.home_row_ratio() * 100.0,
-            ),
-            (
-                "bottom_row_ratio",
-                t.bottom_row_ratio,
-                self.bottom_row_ratio() * 100.0,
-            ),
-            (
-                "left_pinky_ratio",
-                t.pinky_ratio,
-                self.left_pinky_ratio() * 100.0,
-            ),
-            (
-                "left_ring_ratio",
-                t.ring_ratio,
-                self.left_ring_ratio() * 100.0,
-            ),
-            (
-                "left_middle_ratio",
-                t.middle_ratio,
-                self.left_middle_ratio() * 100.0,
-            ),
-            (
-                "left_index_inner_ratio",
-                t.index_inner_ratio,
-                self.left_index_inner_ratio() * 100.0,
-            ),
-            (
-                "left_index_outer_ratio",
-                t.index_outer_ratio,
-                self.left_index_outer_ratio() * 100.0,
-            ),
-            (
-                "right_pinky_ratio",
-                t.pinky_ratio,
-                self.right_pinky_ratio() * 100.0,
-            ),
-            (
-                "right_ring_ratio",
-                t.ring_ratio,
-                self.right_ring_ratio() * 100.0,
-            ),
-            (
-                "right_middle_ratio",
-                t.middle_ratio,
-                self.right_middle_ratio() * 100.0,
-            ),
-            (
-                "right_index_inner_ratio",
-                t.index_inner_ratio,
-                self.right_index_inner_ratio() * 100.0,
-            ),
-            (
-                "right_index_outer_ratio",
-                t.index_outer_ratio,
-                self.right_index_outer_ratio() * 100.0,
-            ),
-            ("pinky_balance", t.pinky_balance, self.pinky_balance()),
-            ("ring_balance", t.ring_balance, self.ring_balance()),
-            ("middle_balance", t.middle_balance, self.middle_balance()),
-            (
-                "index_inner_balance",
-                t.index_inner_balance,
-                self.index_inner_balance(),
-            ),
-            (
-                "index_outer_balance",
-                t.index_outer_balance,
-                self.index_outer_balance(),
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(name, target, value)| target.map(|target| report(name, target, value)))
-        .collect::<Vec<_>>();
-
-        terms.sort_by(|a, b| b.cost.total_cmp(&a.cost));
-        terms
     }
 
     // Ratios: normalized per-hand shares (0-1 range).
@@ -296,6 +173,85 @@ impl ScoreResult {
             .map(|c| crate::math::ratio(c as f64, total as f64))
     }
 
+    /// Left finger row-switch ratios: weighted row-switch cost / finger press count.
+    pub fn left_finger_row_switch_ratios(&self) -> [f64; 4] {
+        let counts = self.left_finger_press_counts();
+        core::array::from_fn(|i| {
+            crate::math::ratio(self.left_finger_row_switch_cost[i] as f64, counts[i] as f64)
+        })
+    }
+
+    /// Right finger row-switch ratios: weighted row-switch cost / finger press count.
+    pub fn right_finger_row_switch_ratios(&self) -> [f64; 4] {
+        let counts = self.right_finger_press_counts();
+        core::array::from_fn(|i| {
+            crate::math::ratio(
+                self.right_finger_row_switch_cost[i] as f64,
+                counts[i] as f64,
+            )
+        })
+    }
+
+    /// Left pinky same-finger row-switch ratio: weighted row-switch cost / pinky presses.
+    pub fn left_pinky_row_switch_ratio(&self) -> f64 {
+        self.left_finger_row_switch_ratios()[0]
+    }
+
+    /// Right pinky same-finger row-switch ratio: weighted row-switch cost / pinky presses.
+    pub fn right_pinky_row_switch_ratio(&self) -> f64 {
+        self.right_finger_row_switch_ratios()[0]
+    }
+
+    /// Left ring same-finger row-switch ratio: weighted row-switch cost / ring presses.
+    pub fn left_ring_row_switch_ratio(&self) -> f64 {
+        self.left_finger_row_switch_ratios()[1]
+    }
+
+    /// Right ring same-finger row-switch ratio: weighted row-switch cost / ring presses.
+    pub fn right_ring_row_switch_ratio(&self) -> f64 {
+        self.right_finger_row_switch_ratios()[1]
+    }
+
+    /// Left middle same-finger row-switch ratio: weighted row-switch cost / middle presses.
+    pub fn left_middle_row_switch_ratio(&self) -> f64 {
+        self.left_finger_row_switch_ratios()[2]
+    }
+
+    /// Right middle same-finger row-switch ratio: weighted row-switch cost / middle presses.
+    pub fn right_middle_row_switch_ratio(&self) -> f64 {
+        self.right_finger_row_switch_ratios()[2]
+    }
+
+    /// Left index same-finger row-switch ratio: weighted row-switch cost / merged-index presses.
+    pub fn left_index_row_switch_ratio(&self) -> f64 {
+        self.left_finger_row_switch_ratios()[3]
+    }
+
+    /// Right index same-finger row-switch ratio: weighted row-switch cost / merged-index presses.
+    pub fn right_index_row_switch_ratio(&self) -> f64 {
+        self.right_finger_row_switch_ratios()[3]
+    }
+
+    /// Left-hand finger press counts, pinky → index with both index columns merged.
+    fn left_finger_press_counts(&self) -> [u64; 4] {
+        [
+            self.left_column_count[0],
+            self.left_column_count[1],
+            self.left_column_count[2],
+            self.left_column_count[3] + self.left_column_count[4],
+        ]
+    }
+
+    /// Right-hand finger press counts, pinky → index with both index columns merged.
+    fn right_finger_press_counts(&self) -> [u64; 4] {
+        [
+            self.right_column_count[0],
+            self.right_column_count[1],
+            self.right_column_count[2],
+            self.right_column_count[3] + self.right_column_count[4],
+        ]
+    }
+
     /// Row effort shares for both hands plus total, in top → bottom order.
     pub fn row_effort_ratios(&self) -> [(f64, f64, f64); 3] {
         core::array::from_fn(|row| {
@@ -320,7 +276,7 @@ impl ScoreResult {
     }
 
     /// Home row left/right balance as signed percent: asymmetry in home row effort between hands.
-    /// Range: (-∞, ∞). 0% = balanced. Positive = right-lean, negative = left-lean.
+    /// Range: (-∞, ∞). 0% = balanced. Positive = left-lean, negative = right-lean.
     pub fn home_row_balance(&self) -> f64 {
         crate::math::signed_imbalance_percent(self.left_row_effort[1], self.right_row_effort[1])
     }
@@ -406,75 +362,63 @@ impl ScoreResult {
         crate::math::ratio(self.right_column_effort[4], self.effort)
     }
 
-    // Column balances: left/right effort skew per finger (0% = balanced).
-
-    /// Pinky left/right balance as signed percent: asymmetry in pinky column effort
-    /// between hands. Range: (-∞, ∞). 0% = balanced, positive = left-lean.
+    /// Left minus right pinky effort share, in percentage points.
     pub fn pinky_balance(&self) -> f64 {
-        crate::math::signed_imbalance_percent(
-            self.left_column_effort[0],
-            self.right_column_effort[0],
-        )
+        self.mirrored_column_balance_deltas()[0]
     }
 
-    /// Ring left/right balance as signed percent.
+    /// Left minus right ring effort share, in percentage points.
     pub fn ring_balance(&self) -> f64 {
-        crate::math::signed_imbalance_percent(
-            self.left_column_effort[1],
-            self.right_column_effort[1],
-        )
+        self.mirrored_column_balance_deltas()[1]
     }
 
-    /// Middle left/right balance as signed percent.
+    /// Left minus right middle effort share, in percentage points.
     pub fn middle_balance(&self) -> f64 {
-        crate::math::signed_imbalance_percent(
-            self.left_column_effort[2],
-            self.right_column_effort[2],
-        )
+        self.mirrored_column_balance_deltas()[2]
     }
 
-    /// Index (inner) left/right balance as signed percent.
+    /// Left minus right inner-index effort share, in percentage points.
     pub fn index_inner_balance(&self) -> f64 {
-        crate::math::signed_imbalance_percent(
-            self.left_column_effort[3],
-            self.right_column_effort[3],
-        )
+        self.mirrored_column_balance_deltas()[3]
     }
 
-    /// Index (outer) left/right balance as signed percent.
+    /// Left minus right outer-index effort share, in percentage points.
     pub fn index_outer_balance(&self) -> f64 {
-        crate::math::signed_imbalance_percent(
-            self.left_column_effort[4],
-            self.right_column_effort[4],
-        )
+        self.mirrored_column_balance_deltas()[4]
     }
 
-    /// Format a 5-column ratio list for display.
-    fn format_ratio_list(values: [f64; 5]) -> String {
-        values
-            .into_iter()
-            .map(|value| format!("{:05.2}%", value * 100.0))
-            .collect::<Vec<_>>()
-            .join(", ")
+    /// Left minus right pinky row-switch rate, in percentage points.
+    pub fn pinky_row_switch_balance(&self) -> f64 {
+        self.mirrored_finger_row_switch_balance_deltas()[0]
     }
 
-    /// Format a row triplet as left/right/total effort ratios.
-    fn format_row_triplet(value: (f64, f64, f64)) -> String {
-        format!(
-            "{:05.2}%, {:05.2}%, {:05.2}%",
-            value.0 * 100.0,
-            value.1 * 100.0,
-            value.2 * 100.0,
-        )
+    /// Left minus right ring row-switch rate, in percentage points.
+    pub fn ring_row_switch_balance(&self) -> f64 {
+        self.mirrored_finger_row_switch_balance_deltas()[1]
     }
 
-    /// Format row balances in top → bottom order.
-    fn format_balance_list(values: [f64; 3]) -> String {
-        values
-            .into_iter()
-            .map(|value| format!("{value:+06.2}%"))
-            .collect::<Vec<_>>()
-            .join(", ")
+    /// Left minus right middle row-switch rate, in percentage points.
+    pub fn middle_row_switch_balance(&self) -> f64 {
+        self.mirrored_finger_row_switch_balance_deltas()[2]
+    }
+
+    /// Left minus right merged-index row-switch rate, in percentage points.
+    pub fn index_row_switch_balance(&self) -> f64 {
+        self.mirrored_finger_row_switch_balance_deltas()[3]
+    }
+
+    /// Difference between mirrored left/right column effort ratios, in percentage points.
+    fn mirrored_column_balance_deltas(&self) -> [f64; 5] {
+        let left = self.left_column_effort_ratios();
+        let right = self.right_column_effort_ratios();
+        core::array::from_fn(|i| (left[i] - right[i]) * 100.0)
+    }
+
+    /// Difference between mirrored left/right finger row-switch ratios, in percentage points.
+    fn mirrored_finger_row_switch_balance_deltas(&self) -> [f64; 4] {
+        let left = self.left_finger_row_switch_ratios();
+        let right = self.right_finger_row_switch_ratios();
+        core::array::from_fn(|i| (left[i] - right[i]) * 100.0)
     }
 
     /// Share of hand switches among all bigram transitions. Range: [0.0, 1.0],
@@ -486,32 +430,64 @@ impl ScoreResult {
         )
     }
 
+    /// Share of inward directional moves among all same-hand presses.
+    /// Range: [0.0, 1.0]. 0 = no inward rolls, 1 = all rolls are inward.
+    pub fn inward_ratio(&self) -> f64 {
+        crate::math::ratio(
+            self.inward_count as f64,
+            (self.left_count + self.right_count) as f64,
+        )
+    }
+
+    /// Share of outward directional moves among all same-hand presses.
+    /// Range: [0.0, 1.0]. 0 = no outward rolls, 1 = all rolls are outward.
+    pub fn outward_ratio(&self) -> f64 {
+        crate::math::ratio(
+            self.outward_count as f64,
+            (self.left_count + self.right_count) as f64,
+        )
+    }
+
+    /// Share of directional same-hand moves that go outward. Range: [0.0, 1.0]:
+    /// 0 = every directional roll is inward, 0.5 = tie, 1 = every directional roll is outward.
+    pub fn directional_outward_ratio(&self) -> f64 {
+        crate::math::ratio(
+            self.outward_count as f64,
+            (self.inward_count + self.outward_count) as f64,
+        )
+    }
+
+    /// Share of same-finger skipgrams among all presses. Range: [0.0, 1.0].
+    pub fn sfs_ratio(&self) -> f64 {
+        crate::math::ratio(
+            self.sfs_count as f64,
+            (self.left_count + self.right_count) as f64,
+        )
+    }
+
     // Imbalances: percent deviation from parity (0% = balanced).
 
-    /// Hand imbalance as a percent: how far the left/right same-hand count ratio
-    /// strays from parity. Range: [0.0, ∞). 0% = balanced, >0% = left-skewed,
+    /// Hand imbalance as a signed percent: how far the larger/smaller press-count ratio
+    /// strays from parity. Range: (-∞, ∞). 0% = balanced, >0% = left-skewed,
     /// <0% = right-skewed.
-    pub fn hands_imbalance(&self) -> f64 {
+    pub fn hand_press_imbalance(&self) -> f64 {
         crate::math::signed_imbalance_percent(self.left_count as f64, self.right_count as f64)
     }
 
-    /// Row-switch cost imbalance as a percent: how far the left/right row-switch
-    /// cost ratio strays from parity. Range: [0.0, ∞). 0% = balanced, asymmetric by sign.
-    pub fn row_switch_imbalance(&self) -> f64 {
+    /// Signed row-switch cost imbalance. Range: (-∞, ∞). Positive = left-heavy.
+    pub fn row_switch_cost_imbalance(&self) -> f64 {
         crate::math::signed_imbalance_percent(
             self.left_row_switch_cost as f64,
             self.right_row_switch_cost as f64,
         )
     }
 
-    /// Same-hand bigram imbalance as a percent: how far the left/right roll count
-    /// ratio strays from parity. Range: [0.0, ∞). 0% = balanced, asymmetric by sign.
+    /// Signed same-hand bigram count imbalance. Range: (-∞, ∞). Positive = left-heavy.
     pub fn roll_imbalance(&self) -> f64 {
         crate::math::signed_imbalance_percent(self.left_rolls as f64, self.right_rolls as f64)
     }
 
-    /// Effort imbalance as a percent: how far the left/right effort ratio
-    /// strays from parity. Range: [0.0, ∞). 0% = balanced, asymmetric by sign.
+    /// Signed effort imbalance. Range: (-∞, ∞). Positive = left-heavy.
     pub fn efforts_imbalance(&self) -> f64 {
         crate::math::signed_imbalance_percent(self.left_effort, self.right_effort)
     }
@@ -531,7 +507,7 @@ impl ScoreResult {
         crate::math::streak(self.right_count, self.right_rolls)
     }
 
-    /// Streak imbalance as a percent: how far the left/right streak length ratio
+    /// Streak imbalance as a signed percent: how far the larger/smaller streak length ratio
     /// strays from parity. Range: (-∞, ∞). 0% = balanced, >0% = left-lean (longer left runs),
     /// <0% = right-lean (longer right runs).
     pub fn streak_imbalance(&self) -> f64 {
@@ -549,15 +525,15 @@ impl ScoreResult {
 
     // Aggregates: totals combining both hands.
 
-    /// Total vertical row-switch distance, both hands (adjacent row = 1, jump = 2).
+    /// Total vertical row-switch distance, both hands, same finger only (adjacent row = 1, jump = 2).
     pub fn row_switch_distance(&self) -> u64 {
         self.left_row_switch_cost + self.right_row_switch_cost
     }
 
-    /// Share of same-hand moves that cross rows, weighted by jump severity.
+    /// Share of same-finger moves that cross rows, weighted by jump severity.
     /// Average vertical distance per same-hand press. Numerator: total row-switch distance
-    /// (adjacent row = 1, jump = 2). Denominator: all same-hand presses. Range: [0.0, ∞).
-    /// 0 = every same-hand move stays in its row. Example: 8 distance / 16 presses = 0.5 avg distance per press.
+    /// (adjacent row = 1, jump = 2), zero when the finger changes. Denominator: all same-hand presses.
+    /// Range: [0.0, ∞). 0 = every same-finger move stays in its row. Example: 8 distance / 16 presses = 0.5 avg distance per press.
     pub fn row_switch_ratio(&self) -> f64 {
         crate::math::ratio(
             self.row_switch_distance() as f64,
@@ -584,6 +560,10 @@ impl ScoreResult {
             // keeps every share attached to the same finger.
             left_column_effort: self.right_column_effort,
             right_column_effort: self.left_column_effort,
+            left_column_count: self.right_column_count,
+            right_column_count: self.left_column_count,
+            left_finger_row_switch_cost: self.right_finger_row_switch_cost,
+            right_finger_row_switch_cost: self.left_finger_row_switch_cost,
             left_row_effort: self.right_row_effort,
             right_row_effort: self.left_row_effort,
             ..self.clone()
@@ -592,7 +572,16 @@ impl ScoreResult {
 
     // CSV serialization: (de)serialize rows.
 
-    /// Format signed imbalance with directional symbol: negative = left (←), positive = right (→).
+    /// Format the largest absolute imbalance, retaining its direction.
+    fn format_max_imbalance<const N: usize>(imbalances: [f64; N]) -> String {
+        let value = imbalances
+            .into_iter()
+            .max_by(|left, right| left.abs().total_cmp(&right.abs()))
+            .unwrap_or_default();
+        Self::format_imbalance(value)
+    }
+
+    /// Format signed delta with directional symbol: negative = right (→), positive = left (←).
     fn format_imbalance(value: f64) -> String {
         let symbol = if value < 0.0 {
             "→"
@@ -601,7 +590,7 @@ impl ScoreResult {
         } else {
             "·"
         };
-        format!("{}{:06.2}%", symbol, value.abs())
+        format!("{:06.2}%{symbol}", value.abs())
     }
 
     /// Format an array of imbalances as a ` │ ` separated string with directional symbols.
@@ -626,19 +615,29 @@ impl ScoreResult {
 
     /// Serialize as a CSV row (no header).
     pub fn to_csv(&self) -> String {
+        let column_balances = self.mirrored_column_balance_deltas();
+        let finger_row_switch_balances = self.mirrored_finger_row_switch_balance_deltas();
         [
             format!("{:.6}", self.fitness),
-            format!("{:.2}%", self.row_switch_ratio() * 100.0),
-            Self::format_imbalance(self.row_switch_imbalance()),
-            format!("{:.2}%", self.hand_switch_ratio() * 100.0),
-            Self::format_imbalance(self.hands_imbalance()),
-            format!("{:.2}", self.effort),
+            format!("{:05.2}%", self.row_switch_ratio() * 100.0),
+            Self::format_imbalance(self.row_switch_cost_imbalance()),
+            Self::format_max_imbalance(finger_row_switch_balances),
+            Self::format_max_imbalance(column_balances),
+            format!("{:05.2}%", self.hand_switch_ratio() * 100.0),
+            Self::format_imbalance(self.hand_press_imbalance()),
+            format!("{:05.2}%", self.directional_outward_ratio() * 100.0),
+            format!("{:05.2}", self.effort),
             Self::format_imbalance(self.efforts_imbalance()),
+            Self::format_imbalance_array(&column_balances),
+            Self::format_imbalance_array(&finger_row_switch_balances),
             Self::format_imbalance(self.roll_imbalance()),
-            format!("{:.2}", self.mean_streak()),
+            format!("{:05.2}%", self.sfs_ratio() * 100.0),
+            format!("{:05.2}", self.mean_streak()),
             Self::format_imbalance(self.streak_imbalance()),
-            format!("{:.2}", self.left_streak()),
-            format!("{:.2}", self.right_streak()),
+            format!("{:05.2}", self.left_streak()),
+            format!("{:05.2}", self.right_streak()),
+            format!("{:05.2}%", self.inward_ratio() * 100.0),
+            format!("{:05.2}%", self.outward_ratio() * 100.0),
             // Column effort ratios (grouped by hand, ` │ ` separated)
             Self::format_ratio_array(&[
                 self.left_pinky_ratio(),
@@ -660,14 +659,12 @@ impl ScoreResult {
                 let r = self.right_column_press_ratios();
                 [r[4], r[3], r[2], r[1], r[0]]
             }),
-            // Column balances (grouped, ` │ ` separated)
-            Self::format_imbalance_array(&[
-                self.pinky_balance(),
-                self.ring_balance(),
-                self.middle_balance(),
-                self.index_inner_balance(),
-                self.index_outer_balance(),
-            ]),
+            // Finger row-switch ratios (grouped by hand, right reversed for physical display).
+            Self::format_ratio_array(&self.left_finger_row_switch_ratios()),
+            Self::format_ratio_array(&{
+                let r = self.right_finger_row_switch_ratios();
+                [r[3], r[2], r[1], r[0]]
+            }),
             // Row effort ratios (separate columns)
             format!("{:05.2}%", self.row_effort_ratios()[0].2 * 100.0),
             format!("{:05.2}%", self.row_effort_ratios()[1].2 * 100.0),
@@ -679,12 +676,12 @@ impl ScoreResult {
                 self.row_balances()[2],
             ]),
             // Remaining columns
-            format!("{:.2}%", self.left_effort_ratio() * 100.0),
-            format!("{:.2}%", self.right_effort_ratio() * 100.0),
-            format!("{:.2}%", self.left_count_ratio() * 100.0),
-            format!("{:.2}%", self.right_count_ratio() * 100.0),
-            format!("{:.2}", self.left_effort),
-            format!("{:.2}", self.right_effort),
+            format!("{:05.2}%", self.left_effort_ratio() * 100.0),
+            format!("{:05.2}%", self.right_effort_ratio() * 100.0),
+            format!("{:05.2}%", self.left_count_ratio() * 100.0),
+            format!("{:05.2}%", self.right_count_ratio() * 100.0),
+            format!("{:05.2}", self.left_effort),
+            format!("{:05.2}", self.right_effort),
             self.left_count.to_string(),
             self.right_count.to_string(),
             self.hand_switches.to_string(),
@@ -692,13 +689,45 @@ impl ScoreResult {
             self.right_row_switch_cost.to_string(),
             self.left_rolls.to_string(),
             self.right_rolls.to_string(),
+            self.inward_count.to_string(),
+            self.outward_count.to_string(),
+            self.sfs_count.to_string(),
+            // Explicit per-metric columns appended for downstream CSV tooling.
+            Self::format_imbalance(self.home_row_balance()),
+            format!("{:05.2}%", self.left_pinky_ratio() * 100.0),
+            format!("{:05.2}%", self.left_ring_ratio() * 100.0),
+            format!("{:05.2}%", self.left_middle_ratio() * 100.0),
+            format!("{:05.2}%", self.left_index_inner_ratio() * 100.0),
+            format!("{:05.2}%", self.left_index_outer_ratio() * 100.0),
+            format!("{:05.2}%", self.right_pinky_ratio() * 100.0),
+            format!("{:05.2}%", self.right_ring_ratio() * 100.0),
+            format!("{:05.2}%", self.right_middle_ratio() * 100.0),
+            format!("{:05.2}%", self.right_index_inner_ratio() * 100.0),
+            format!("{:05.2}%", self.right_index_outer_ratio() * 100.0),
+            format!("{:05.2}%", self.left_pinky_row_switch_ratio() * 100.0),
+            format!("{:05.2}%", self.left_ring_row_switch_ratio() * 100.0),
+            format!("{:05.2}%", self.left_middle_row_switch_ratio() * 100.0),
+            format!("{:05.2}%", self.left_index_row_switch_ratio() * 100.0),
+            format!("{:05.2}%", self.right_pinky_row_switch_ratio() * 100.0),
+            format!("{:05.2}%", self.right_ring_row_switch_ratio() * 100.0),
+            format!("{:05.2}%", self.right_middle_row_switch_ratio() * 100.0),
+            format!("{:05.2}%", self.right_index_row_switch_ratio() * 100.0),
+            Self::format_imbalance(self.pinky_balance()),
+            Self::format_imbalance(self.ring_balance()),
+            Self::format_imbalance(self.middle_balance()),
+            Self::format_imbalance(self.index_inner_balance()),
+            Self::format_imbalance(self.index_outer_balance()),
+            Self::format_imbalance(self.pinky_row_switch_balance()),
+            Self::format_imbalance(self.ring_row_switch_balance()),
+            Self::format_imbalance(self.middle_row_switch_balance()),
+            Self::format_imbalance(self.index_row_switch_balance()),
         ]
         .join(",")
     }
 
     /// CSV header matching [`to_csv`] column order.
     pub fn csv_header() -> &'static str {
-        "fitness,row_switch_ratio,row_switch_imbalance,hand_switch_ratio,hands_imbalance,effort,efforts_imbalance,roll_imbalance,mean_streak,streak_imbalance,left_streak,right_streak,left_column_effort_ratio,right_column_effort_ratio,left_column_press_ratio,right_column_press_ratio,column_balance,top_row_effort_ratio,home_row_effort_ratio,bottom_row_effort_ratio,row_balance,left_effort_ratio,right_effort_ratio,left_count_ratio,right_count_ratio,left_effort,right_effort,left_count,right_count,hand_switches,left_row_switch_cost,right_row_switch_cost,left_rolls,right_rolls"
+        "fitness,row_switch_ratio,row_switch_cost_imbalance,max_finger_row_switch_balance,max_column_effort_balance,hand_switch_ratio,hand_press_imbalance,directional_outward_ratio,effort,efforts_imbalance,column_effort_balance,finger_row_switch_balance,roll_imbalance,sfs_ratio,mean_streak,streak_imbalance,left_streak,right_streak,inward_ratio,outward_ratio,left_column_effort_ratio,right_column_effort_ratio,left_column_press_ratio,right_column_press_ratio,left_finger_row_switch_ratio,right_finger_row_switch_ratio,top_row_effort_ratio,home_row_effort_ratio,bottom_row_effort_ratio,row_balance,left_effort_ratio,right_effort_ratio,left_count_ratio,right_count_ratio,left_effort,right_effort,left_count,right_count,hand_switches,left_row_switch_cost,right_row_switch_cost,left_rolls,right_rolls,inward_count,outward_count,sfs_count,home_row_balance,left_pinky_ratio,left_ring_ratio,left_middle_ratio,left_index_inner_ratio,left_index_outer_ratio,right_pinky_ratio,right_ring_ratio,right_middle_ratio,right_index_inner_ratio,right_index_outer_ratio,left_pinky_row_switch_ratio,left_ring_row_switch_ratio,left_middle_row_switch_ratio,left_index_row_switch_ratio,right_pinky_row_switch_ratio,right_ring_row_switch_ratio,right_middle_row_switch_ratio,right_index_row_switch_ratio,pinky_balance,ring_balance,middle_balance,index_inner_balance,index_outer_balance,pinky_row_switch_balance,ring_row_switch_balance,middle_row_switch_balance,index_row_switch_balance"
     }
 
     /// Parse the raw (non-derived) fields from a persisted CSV row, skipping the
@@ -714,19 +743,32 @@ impl ScoreResult {
             6
         };
         let c: Vec<&str> = line.split(',').skip(skip).map(str::trim).collect();
-        let effort = c.get(5)?.parse::<f64>().ok()?;
+        let is_effort = |index: usize| c.get(index).and_then(|value| value.parse::<f64>().ok());
+        let offset = if !c.get(3)?.ends_with('%') {
+            4
+        } else if is_effort(6).is_some() || is_effort(7).is_some() {
+            0
+        } else {
+            2
+        };
+        let effort = if offset == 4 { is_effort(8) } else { None }
+            .or_else(|| is_effort(6 + offset))
+            .or_else(|| is_effort(7 + offset))?;
         Some(ScoreResult {
             fitness: c.first()?.parse().ok()?,
             effort,
-            left_effort: c.get(25)?.parse().ok()?,
-            right_effort: c.get(26)?.parse().ok()?,
-            left_count: c.get(27)?.parse().ok()?,
-            right_count: c.get(28)?.parse().ok()?,
-            hand_switches: c.get(29)?.parse().ok()?,
-            left_row_switch_cost: c.get(30)?.parse().ok()?,
-            right_row_switch_cost: c.get(31)?.parse().ok()?,
-            left_rolls: c.get(32)?.parse().ok()?,
-            right_rolls: c.get(33)?.parse().ok()?,
+            left_effort: c.get(30 + offset)?.parse().ok()?,
+            right_effort: c.get(31 + offset)?.parse().ok()?,
+            left_count: c.get(32 + offset)?.parse().ok()?,
+            right_count: c.get(33 + offset)?.parse().ok()?,
+            hand_switches: c.get(34 + offset)?.parse().ok()?,
+            left_row_switch_cost: c.get(35 + offset)?.parse().ok()?,
+            right_row_switch_cost: c.get(36 + offset)?.parse().ok()?,
+            left_rolls: c.get(37 + offset)?.parse().ok()?,
+            right_rolls: c.get(38 + offset)?.parse().ok()?,
+            inward_count: c.get(39 + offset)?.parse().ok()?,
+            outward_count: c.get(40 + offset)?.parse().ok()?,
+            sfs_count: c.get(41 + offset)?.parse().ok()?,
             // Column/row efforts are per-corpus (recomputed during scoring).
             // Initialize to zero; they'll be regenerated if needed.
             left_column_effort: [0.0; 5],
@@ -735,46 +777,19 @@ impl ScoreResult {
             right_row_effort: [0.0; 3],
             left_column_count: [0; 5],
             right_column_count: [0; 5],
+            left_finger_row_switch_cost: [0; 4],
+            right_finger_row_switch_cost: [0; 4],
         })
     }
 }
 
 impl std::fmt::Display for ScoreResult {
+    /// Compact console summary; detailed metrics remain in CSV.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        writeln!(
-            f,
-            "φ {:.4} | ↕ {:05.2}% | ⇄ {:05.2}% | ⟳Δ {:+06.2}% | Δ {:+06.2}% | εΔ {:+06.2}% | ↕↔ {:+06.2}% | →Δ {:+06.2}% | → {:.2} | ε {:.2}",
-            self.fitness,
-            self.row_switch_ratio() * 100.0,
-            self.hand_switch_ratio() * 100.0,
-            self.roll_imbalance(),
-            self.hands_imbalance(),
-            self.efforts_imbalance(),
-            self.row_switch_imbalance(),
-            self.streak_imbalance(),
-            self.mean_streak(),
-            self.effort,
-        )?;
-        // cR shown in physical order (index-outer → pinky) to match keyboard geometry.
-        let mut right_columns = self.right_column_effort_ratios();
-        right_columns.reverse();
-        writeln!(
-            f,
-            "cL [{}] | cR [{}]",
-            Self::format_ratio_list(self.left_column_effort_ratios()),
-            Self::format_ratio_list(right_columns),
-        )?;
-        writeln!(
-            f,
-            "rT [{}] | rH [{}] | rB [{}]",
-            Self::format_row_triplet(self.row_effort_ratios()[0]),
-            Self::format_row_triplet(self.row_effort_ratios()[1]),
-            Self::format_row_triplet(self.row_effort_ratios()[2]),
-        )?;
         write!(
             f,
-            "bal [{}]",
-            Self::format_balance_list(self.row_balances()),
+            "fitness: {:.4} | effort: {:.2}",
+            self.fitness, self.effort,
         )
     }
 }
@@ -790,6 +805,9 @@ impl std::ops::Add for ScoreResult {
             right_count: self.right_count + other.right_count,
             left_rolls: self.left_rolls + other.left_rolls,
             right_rolls: self.right_rolls + other.right_rolls,
+            inward_count: self.inward_count + other.inward_count,
+            outward_count: self.outward_count + other.outward_count,
+            sfs_count: self.sfs_count + other.sfs_count,
             hand_switches: self.hand_switches + other.hand_switches,
             left_row_switch_cost: self.left_row_switch_cost + other.left_row_switch_cost,
             right_row_switch_cost: self.right_row_switch_cost + other.right_row_switch_cost,
@@ -806,6 +824,12 @@ impl std::ops::Add for ScoreResult {
             }),
             right_column_count: core::array::from_fn(|i| {
                 self.right_column_count[i] + other.right_column_count[i]
+            }),
+            left_finger_row_switch_cost: core::array::from_fn(|i| {
+                self.left_finger_row_switch_cost[i] + other.left_finger_row_switch_cost[i]
+            }),
+            right_finger_row_switch_cost: core::array::from_fn(|i| {
+                self.right_finger_row_switch_cost[i] + other.right_finger_row_switch_cost[i]
             }),
             left_row_effort: core::array::from_fn(|i| {
                 self.left_row_effort[i] + other.left_row_effort[i]
@@ -830,6 +854,9 @@ impl std::ops::Mul<u64> for ScoreResult {
             right_count: self.right_count * n,
             left_rolls: self.left_rolls * n,
             right_rolls: self.right_rolls * n,
+            inward_count: self.inward_count * n,
+            outward_count: self.outward_count * n,
+            sfs_count: self.sfs_count * n,
             hand_switches: self.hand_switches * n,
             left_row_switch_cost: self.left_row_switch_cost * n,
             right_row_switch_cost: self.right_row_switch_cost * n,
@@ -839,6 +866,8 @@ impl std::ops::Mul<u64> for ScoreResult {
             right_column_effort: self.right_column_effort.map(|v| v * f),
             left_column_count: self.left_column_count.map(|v| v * n),
             right_column_count: self.right_column_count.map(|v| v * n),
+            left_finger_row_switch_cost: self.left_finger_row_switch_cost.map(|v| v * n),
+            right_finger_row_switch_cost: self.right_finger_row_switch_cost.map(|v| v * n),
             left_row_effort: self.left_row_effort.map(|v| v * f),
             right_row_effort: self.right_row_effort.map(|v| v * f),
         }
@@ -860,6 +889,8 @@ mod tests {
             right_effort: 2.0,
             left_column_effort: [1.0, 2.0, 3.0, 4.0, 5.0],
             right_column_effort: [6.0, 7.0, 8.0, 9.0, 10.0],
+            left_finger_row_switch_cost: [1, 2, 3, 9],
+            right_finger_row_switch_cost: [6, 7, 8, 19],
             ..Default::default()
         };
         let m = s.mirror();
@@ -873,6 +904,8 @@ mod tests {
         // Finger order preserved: pinky stays pinky across the swap.
         assert_eq!(m.left_column_effort, [6.0, 7.0, 8.0, 9.0, 10.0]);
         assert_eq!(m.right_column_effort, [1.0, 2.0, 3.0, 4.0, 5.0]);
+        assert_eq!(m.left_finger_row_switch_cost, [6, 7, 8, 19]);
+        assert_eq!(m.right_finger_row_switch_cost, [1, 2, 3, 9]);
     }
 
     #[test]
@@ -922,13 +955,48 @@ mod tests {
         assert_eq!(balanced.index_inner_balance(), 0.0);
         assert_eq!(balanced.index_outer_balance(), 0.0);
 
-        // Left pinky column carries double the right pinky's effort: +100% skew.
+        // Pinky shares are 6% and 3% of the layout, not of the pinky pair.
         let skewed = ScoreResult {
-            left_column_effort: [6.0, 0.0, 0.0, 0.0, 0.0],
+            effort: 100.0,
+            left_column_effort: [6.0, 91.0, 0.0, 0.0, 0.0],
             right_column_effort: [3.0, 0.0, 0.0, 0.0, 0.0],
             ..Default::default()
         };
-        assert!((skewed.pinky_balance() - 100.0).abs() < 1e-9);
+        assert!((skewed.pinky_balance() - 3.0).abs() < 1e-9);
+        assert_eq!(skewed.mirror().pinky_balance(), -skewed.pinky_balance());
+    }
+
+    #[test]
+    fn finger_row_switch_balance_measures_left_right_skew() {
+        let balanced = ScoreResult {
+            left_finger_row_switch_cost: [1, 2, 3, 4],
+            right_finger_row_switch_cost: [1, 2, 3, 4],
+            ..Default::default()
+        };
+        assert_eq!(balanced.pinky_row_switch_balance(), 0.0);
+        assert_eq!(balanced.ring_row_switch_balance(), 0.0);
+        assert_eq!(balanced.middle_row_switch_balance(), 0.0);
+        assert_eq!(balanced.index_row_switch_balance(), 0.0);
+
+        // A tiny gap, an unused finger, equal rates with different counts,
+        // and index rates normalized by both index columns.
+        let skewed = ScoreResult {
+            left_column_count: [2000, 0, 30, 4, 6],
+            right_column_count: [1000, 20, 60, 15, 5],
+            left_finger_row_switch_cost: [1, 0, 3, 2],
+            right_finger_row_switch_cost: [1, 1, 6, 8],
+            ..Default::default()
+        };
+        assert!((skewed.pinky_row_switch_balance() + 0.05).abs() < 1e-9);
+        assert_eq!(skewed.ring_row_switch_balance(), -5.0);
+        assert_eq!(skewed.middle_row_switch_balance(), 0.0);
+        assert_eq!(skewed.index_row_switch_balance(), -20.0);
+        assert_eq!(
+            skewed.mirror().mirrored_finger_row_switch_balance_deltas(),
+            skewed
+                .mirrored_finger_row_switch_balance_deltas()
+                .map(|v| -v)
+        );
     }
 
     #[test]
@@ -948,18 +1016,18 @@ mod tests {
         };
         assert!((skewed.roll_imbalance() - 100.0).abs() < 1e-9);
 
-        // Asymmetric guard: no right rolls → 0%.
+        // Asymmetric full skew: no right rolls → left-heavy by 100%.
         let zero_right = ScoreResult {
             left_rolls: 4,
             right_rolls: 0,
             ..Default::default()
         };
-        assert_eq!(zero_right.roll_imbalance(), 0.0);
+        assert_eq!(zero_right.roll_imbalance(), 100.0);
     }
 
     #[test]
     fn directional_symbols_show_which_hand_is_heavier() {
-        // Left-heavy: left_rolls > right_rolls → negative value → ← symbol.
+        // Left-heavy: left_rolls > right_rolls → positive value → ← symbol.
         let left_heavy = ScoreResult {
             left_rolls: 9,
             right_rolls: 3,
@@ -974,8 +1042,8 @@ mod tests {
             right_rolls: 8,
             ..Default::default()
         };
-        // 2/8 - 1 = -0.75 → -75% (right-heavy, negative because left < right).
-        assert!((right_heavy.roll_imbalance() - (-75.0)).abs() < 1e-9);
+        // -(8/2 - 1) = -3 → -300% (right-heavy, negative because left < right).
+        assert!((right_heavy.roll_imbalance() - (-300.0)).abs() < 1e-9);
 
         // Balanced: left_rolls == right_rolls → 0.0 → · symbol.
         let balanced = ScoreResult {
@@ -1010,6 +1078,153 @@ mod tests {
     }
 
     #[test]
+    fn directional_outward_ratio_uses_only_directional_rolls() {
+        let s = ScoreResult {
+            left_count: 20,
+            right_count: 10,
+            inward_count: 6,
+            outward_count: 2,
+            ..Default::default()
+        };
+
+        assert_eq!(s.directional_outward_ratio(), 0.25);
+        assert_eq!(ScoreResult::default().directional_outward_ratio(), 0.0);
+    }
+
+    #[test]
+    fn finger_row_switch_ratio_is_weighted_cost_per_finger_press() {
+        let s = ScoreResult {
+            left_column_count: [4, 2, 0, 3, 1],
+            right_column_count: [0, 0, 0, 3, 1],
+            left_finger_row_switch_cost: [2, 2, 0, 4],
+            right_finger_row_switch_cost: [0, 0, 0, 5],
+            ..Default::default()
+        };
+
+        assert_eq!(s.left_finger_row_switch_ratios(), [0.5, 1.0, 0.0, 1.0]);
+        assert_eq!(s.right_finger_row_switch_ratios(), [0.0, 0.0, 0.0, 1.25]);
+    }
+
+    #[test]
+    fn csv_formats_right_finger_row_switch_in_physical_order() {
+        let s = ScoreResult {
+            right_column_count: [1, 2, 4, 8, 16],
+            right_finger_row_switch_cost: [1, 2, 3, 4],
+            ..Default::default()
+        };
+
+        let csv = s.to_csv();
+        let columns = csv.split(',').map(str::trim).collect::<Vec<_>>();
+        let header = ScoreResult::csv_header().split(',').collect::<Vec<_>>();
+        let right_ratio_index = header
+            .iter()
+            .position(|name| *name == "right_finger_row_switch_ratio")
+            .unwrap();
+        let expected = ScoreResult::format_ratio_array(&{
+            let ratios = s.right_finger_row_switch_ratios();
+            [ratios[3], ratios[2], ratios[1], ratios[0]]
+        });
+        assert_eq!(columns[right_ratio_index], expected);
+    }
+
+    #[test]
+    fn csv_includes_finger_row_switch_balance() {
+        let s = ScoreResult {
+            left_finger_row_switch_cost: [6, 4, 3, 2],
+            right_finger_row_switch_cost: [3, 8, 6, 8],
+            left_column_count: [12, 8, 6, 5, 5],
+            right_column_count: [10, 8, 6, 5, 5],
+            ..Default::default()
+        };
+
+        let csv = s.to_csv();
+        let columns = csv.split(',').map(str::trim).collect::<Vec<_>>();
+        let header = ScoreResult::csv_header().split(',').collect::<Vec<_>>();
+        let balance_index = header
+            .iter()
+            .position(|name| *name == "finger_row_switch_balance")
+            .unwrap();
+        let expected =
+            ScoreResult::format_imbalance_array(&s.mirrored_finger_row_switch_balance_deltas());
+        assert_eq!(columns[balance_index], expected);
+    }
+
+    #[test]
+    fn csv_finger_row_switch_balance_matches_mirrored_ratio_difference() {
+        let s = ScoreResult {
+            left_column_count: [12, 8, 6, 5, 5],
+            right_column_count: [10, 8, 6, 5, 5],
+            left_finger_row_switch_cost: [3, 2, 3, 8],
+            right_finger_row_switch_cost: [1, 4, 3, 2],
+            ..Default::default()
+        };
+
+        let csv = s.to_csv();
+        let columns = csv.split(',').map(str::trim).collect::<Vec<_>>();
+        let header = ScoreResult::csv_header().split(',').collect::<Vec<_>>();
+        let balance_index = header
+            .iter()
+            .position(|name| *name == "finger_row_switch_balance")
+            .unwrap();
+
+        assert_eq!(
+            columns[balance_index],
+            "015.00%← │ 025.00%→ │ 000.00%· │ 060.00%←"
+        );
+    }
+
+    #[test]
+    fn csv_column_balance_matches_mirrored_ratio_difference() {
+        let s = ScoreResult {
+            effort: 100.0,
+            left_column_effort: [4.0, 10.0, 15.0, 20.0, 30.0],
+            right_column_effort: [9.0, 18.0, 12.0, 8.0, 6.0],
+            ..Default::default()
+        };
+
+        let csv = s.to_csv();
+        let columns = csv.split(',').map(str::trim).collect::<Vec<_>>();
+        let header = ScoreResult::csv_header().split(',').collect::<Vec<_>>();
+        let balance_index = header
+            .iter()
+            .position(|name| *name == "column_effort_balance")
+            .unwrap();
+
+        assert_eq!(
+            columns[balance_index],
+            "005.00%→ │ 008.00%→ │ 003.00%← │ 012.00%← │ 024.00%←"
+        );
+    }
+
+    #[test]
+    fn csv_places_largest_balance_gaps_after_row_switch_cost_imbalance() {
+        let score = ScoreResult {
+            effort: 100.0,
+            left_column_effort: [4.0, 10.0, 15.0, 20.0, 30.0],
+            right_column_effort: [9.0, 18.0, 12.0, 8.0, 6.0],
+            left_column_count: [0, 0, 0, 4, 6],
+            right_column_count: [0, 0, 0, 4, 6],
+            left_finger_row_switch_cost: [0, 0, 0, 2],
+            right_finger_row_switch_cost: [0, 0, 0, 8],
+            ..Default::default()
+        };
+
+        let header = ScoreResult::csv_header().split(',').collect::<Vec<_>>();
+        let csv = score.to_csv();
+        let columns = csv.split(',').collect::<Vec<_>>();
+
+        assert_eq!(
+            header[2..5],
+            [
+                "row_switch_cost_imbalance",
+                "max_finger_row_switch_balance",
+                "max_column_effort_balance",
+            ]
+        );
+        assert_eq!(columns[3..5], ["060.00%→", "024.00%←"]);
+    }
+
+    #[test]
     fn from_csv_roundtrips_raw_fields() {
         let s = ScoreResult {
             effort: 10.0,
@@ -1018,6 +1233,9 @@ mod tests {
             right_count: 5,
             left_rolls: 7,
             right_rolls: 9,
+            inward_count: 11,
+            outward_count: 13,
+            sfs_count: 17,
             hand_switches: 2,
             left_row_switch_cost: 1,
             right_row_switch_cost: 3,
@@ -1033,6 +1251,9 @@ mod tests {
             assert_eq!(parsed.right_count, 5);
             assert_eq!(parsed.left_rolls, 7);
             assert_eq!(parsed.right_rolls, 9);
+            assert_eq!(parsed.inward_count, 11);
+            assert_eq!(parsed.outward_count, 13);
+            assert_eq!(parsed.sfs_count, 17);
             assert_eq!(parsed.left_effort, 4.0);
             assert_eq!(parsed.right_effort, 6.0);
             assert_eq!(parsed.hand_switches, 2);
@@ -1040,9 +1261,38 @@ mod tests {
             assert_eq!(parsed.right_row_switch_cost, 3);
         };
 
-        // Old headerless rows (fitness right after keys) and new rows (name column).
-        check(&format!("k1, k2, k3, k4, k5, k6, {}", s.to_csv()));
-        check(&format!("k1, k2, k3, k4, k5, k6, homerow, {}", s.to_csv()));
+        let csv = s.to_csv();
+        check(&format!("k1, k2, k3, k4, k5, k6, {csv}"));
+        check(&format!("k1, k2, k3, k4, k5, k6, homerow, {csv}"));
+
+        let mut old_columns = csv.split(',').collect::<Vec<_>>();
+        let column_balance = old_columns.remove(10);
+        let finger_balance = old_columns.remove(10);
+        old_columns.insert(22, column_balance);
+        old_columns.insert(25, finger_balance);
+        check(&format!(
+            "k1,k2,k3,k4,k5,k6,homerow,{}",
+            old_columns.join(",")
+        ));
+        let inward = old_columns.remove(16);
+        let outward = old_columns.remove(16);
+        old_columns.insert(7, outward);
+        old_columns.insert(7, inward);
+        check(&format!(
+            "k1,k2,k3,k4,k5,k6,homerow,{}",
+            old_columns.join(",")
+        ));
+        let sfs = old_columns.remove(13);
+        old_columns.insert(7, sfs);
+        check(&format!(
+            "k1,k2,k3,k4,k5,k6,homerow,{}",
+            old_columns.join(",")
+        ));
+        old_columns.drain(3..5);
+        check(&format!(
+            "k1,k2,k3,k4,k5,k6,homerow,{}",
+            old_columns.join(",")
+        ));
     }
 
     #[test]
@@ -1053,9 +1303,126 @@ mod tests {
         let parsed = ScoreResult::from_csv(&csv).unwrap();
 
         assert!(ScoreResult::csv_header().contains("left_column_effort_ratio"));
-        assert!(ScoreResult::csv_header().contains("column_balance"));
+        assert!(ScoreResult::csv_header().contains("column_effort_balance"));
+        assert!(ScoreResult::csv_header().contains("left_finger_row_switch_ratio"));
+        assert!(ScoreResult::csv_header().contains("finger_row_switch_balance"));
+        assert!(ScoreResult::csv_header().contains("inward_ratio"));
+        assert!(ScoreResult::csv_header().contains("outward_ratio"));
+        assert!(ScoreResult::csv_header().contains("directional_outward_ratio"));
         assert_eq!(parsed.effort, s.effort);
         assert_eq!(parsed.left_count, s.left_count);
         assert_eq!(parsed.right_count, s.right_count);
+    }
+
+    #[test]
+    fn csv_places_sfs_ratio_after_roll_imbalance() {
+        let score = ScoreResult {
+            left_count: 10,
+            sfs_count: 2,
+            ..Default::default()
+        };
+        let header = ScoreResult::csv_header().split(',').collect::<Vec<_>>();
+        let csv = score.to_csv();
+        let columns = csv.split(',').collect::<Vec<_>>();
+        let index = header.iter().position(|name| *name == "sfs_ratio").unwrap();
+
+        assert_eq!(header[index - 1], "roll_imbalance");
+        assert_eq!(header[index + 1], "mean_streak");
+        assert_eq!(columns[index], "20.00%");
+    }
+
+    #[test]
+    fn csv_identifies_hand_press_imbalance() {
+        let score = ScoreResult {
+            left_count: 60,
+            right_count: 40,
+            ..Default::default()
+        };
+        let header = ScoreResult::csv_header().split(',').collect::<Vec<_>>();
+        let csv = score.to_csv();
+        let columns = csv.split(',').collect::<Vec<_>>();
+        let index = header
+            .iter()
+            .position(|name| *name == "hand_press_imbalance")
+            .unwrap();
+
+        assert_eq!(columns[index], "050.00%←");
+    }
+
+    #[test]
+    fn csv_places_grouped_balances_after_efforts_imbalance() {
+        let score = ScoreResult {
+            effort: 100.0,
+            left_column_effort: [4.0, 0.0, 0.0, 0.0, 0.0],
+            right_column_effort: [9.0, 0.0, 0.0, 0.0, 0.0],
+            left_column_count: [10, 0, 0, 0, 0],
+            left_finger_row_switch_cost: [2, 0, 0, 0],
+            ..Default::default()
+        };
+        let header = ScoreResult::csv_header().split(',').collect::<Vec<_>>();
+        let csv = score.to_csv();
+        let columns = csv.split(',').collect::<Vec<_>>();
+        let index = header
+            .iter()
+            .position(|name| *name == "efforts_imbalance")
+            .unwrap();
+
+        assert_eq!(
+            &header[index + 1..index + 3],
+            &["column_effort_balance", "finger_row_switch_balance"]
+        );
+        assert_eq!(
+            columns[index + 1],
+            "005.00%→ │ 000.00%· │ 000.00%· │ 000.00%· │ 000.00%·"
+        );
+        assert_eq!(
+            columns[index + 2],
+            "020.00%← │ 000.00%· │ 000.00%· │ 000.00%·"
+        );
+    }
+
+    #[test]
+    fn csv_places_directional_ratios_after_right_streak() {
+        let score = ScoreResult {
+            left_count: 10,
+            inward_count: 2,
+            outward_count: 3,
+            ..Default::default()
+        };
+        let header = ScoreResult::csv_header().split(',').collect::<Vec<_>>();
+        let csv = score.to_csv();
+        let columns = csv.split(',').collect::<Vec<_>>();
+        let index = header
+            .iter()
+            .position(|name| *name == "right_streak")
+            .unwrap();
+
+        assert_eq!(
+            &header[index + 1..index + 3],
+            &["inward_ratio", "outward_ratio"]
+        );
+        assert_eq!(&columns[index + 1..index + 3], &["20.00%", "30.00%"]);
+    }
+
+    #[test]
+    fn csv_appends_explicit_metric_columns_at_the_end() {
+        let s = ScoreResult {
+            left_column_count: [0, 0, 0, 4, 6],
+            right_column_count: [0, 0, 0, 4, 6],
+            left_finger_row_switch_cost: [0, 0, 0, 2],
+            right_finger_row_switch_cost: [0, 0, 0, 8],
+            ..Default::default()
+        };
+
+        let csv = s.to_csv();
+        let columns = csv.split(',').map(str::trim).collect::<Vec<_>>();
+        let header = ScoreResult::csv_header().split(',').count();
+
+        assert_eq!(columns.len(), header);
+        assert_eq!(columns[header - 28], "000.00%·");
+        assert_eq!(columns[header - 1], "060.00%→");
+        assert!(ScoreResult::csv_header().contains("home_row_balance"));
+        assert!(ScoreResult::csv_header().contains("left_pinky_ratio"));
+        assert!(ScoreResult::csv_header().contains("pinky_row_switch_balance"));
     }
 }

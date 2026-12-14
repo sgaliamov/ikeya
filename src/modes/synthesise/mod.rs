@@ -3,18 +3,20 @@ mod counter;
 mod shared;
 
 pub use config::*;
-use counter::CorpusStats;
 pub use counter::CorpusStatsCounter;
 use miette::{Context, IntoDiagnostic, Result};
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 pub use shared::{
-    CachedSourceStats, filter_stats_bigrams, read_stats_cache, stats_cache_path, write_stats_cache,
+    CachedSourceStats, filter_stats_frequencies, read_stats_cache, score_with_filter,
+    write_stats_cache, write_stats_csv_reports,
 };
-use shared::{report_path, score_with_filter, write_corpus, write_report};
+use shared::{report_path, write_corpus, write_report};
 use std::{
     fs,
     io::{BufRead, BufReader},
 };
+
+const DEFAULT_SEED: u64 = 0xcafe_babe_dead_beef;
 
 /// Run the sample-word synthesise pipeline.
 ///
@@ -31,80 +33,18 @@ pub fn synthesise(cfg: SynthesiseConfig) -> Result<()> {
         .as_deref()
         .wrap_err("Synthesise mode requires `synthesise.output` path")?;
 
-    let n = cfg.sample.target;
-    let mut rng = StdRng::seed_from_u64(cfg.seed.unwrap_or(0xcafe_babe_dead_beef));
-
-    let stats_dir = cfg
-        .stats_dir()
-        .wrap_err("Synthesise mode requires `synthesise.output` path to resolve stats dir")?;
-    let cache_path = stats_cache_path(input, &stats_dir);
-    let cached_stats: Option<(CorpusStats, usize)> = if cache_path.exists() {
-        tracing::info!(cache = %cache_path.display(), "Using saved source stats");
-        let c = read_stats_cache(&cache_path)?;
-        Some((c.stats, c.word_count))
-    } else {
-        None
-    };
-
-    let mut reservoir: Vec<String> = Vec::new();
-    let mut total_words: usize = 0;
-    let mut source_counter = CorpusStatsCounter::default();
-    let track_stats = cached_stats.is_none();
-
-    {
-        let file = fs::File::open(input)
-            .into_diagnostic()
-            .wrap_err("Failed to open synth source text")?;
-        let reader = BufReader::new(file);
-
-        // Algorithm R reservoir sampling; optionally accumulate stats in same pass.
-        for line in reader.lines() {
-            let line = line
-                .into_diagnostic()
-                .wrap_err("Failed to read synth source text")?;
-            for word in line.split_ascii_whitespace() {
-                if word.is_empty() {
-                    continue;
-                }
-                if track_stats {
-                    source_counter.add_word(word);
-                }
-                total_words += 1;
-
-                if reservoir.len() < n {
-                    reservoir.push(word.to_owned());
-                } else {
-                    let j = rng.random_range(0..total_words);
-                    if j < n {
-                        reservoir[j] = word.to_owned();
-                    }
-                }
-            }
-        }
-    }
-
+    let sample_target = cfg.sample.target;
+    let (reservoir, total_words, source_stats) =
+        sample_source_words(input, sample_target, cfg.seed)?;
     let sampled_n = reservoir.len();
-    let source_stats = if let Some((stats, wc)) = cached_stats {
-        total_words = wc;
-        stats
-    } else {
-        let stats = source_counter.finish();
-        let cached = CachedSourceStats {
-            stats: stats.clone(),
-            word_count: total_words,
-        };
-        write_stats_cache(&cache_path, &cached)?;
-        tracing::info!(cache = %cache_path.display(), "Source stats saved");
-        stats
-    };
 
-    let mut sample_counter = CorpusStatsCounter::default();
-    for word in &reservoir {
-        sample_counter.add_word(word);
-    }
-    let sample_stats = sample_counter.finish();
-
-    let score = score_with_filter(&source_stats, &sample_stats, cfg.min_frequency);
+    let sample_stats = build_sample_stats(&reservoir);
+    let score = score_with_filter(
+        &source_stats,
+        &sample_stats,
+        cfg.min_frequency,
+        cfg.min_trigram_frequency,
+    );
 
     write_corpus(&reservoir, output)?;
     let report = report_path(output);
@@ -120,6 +60,80 @@ pub fn synthesise(cfg: SynthesiseConfig) -> Result<()> {
         "Synthesise complete"
     );
     Ok(())
+}
+
+fn sample_source_words(
+    input: &std::path::Path,
+    sample_target: usize,
+    seed: Option<u64>,
+) -> Result<(
+    Vec<String>,
+    usize,
+    crate::modes::synthesise::counter::CorpusStats,
+)> {
+    let mut rng = make_rng(seed);
+    let mut reservoir = Vec::new();
+    let mut total_words = 0usize;
+    let mut source_counter = CorpusStatsCounter::default();
+
+    let file = fs::File::open(input)
+        .into_diagnostic()
+        .wrap_err("Failed to open synth source text")?;
+    let reader = BufReader::new(file);
+
+    for line in reader.lines() {
+        let line = line
+            .into_diagnostic()
+            .wrap_err("Failed to read synth source text")?;
+
+        for word in line.split_ascii_whitespace() {
+            if word.is_empty() {
+                continue;
+            }
+
+            source_counter.add_word(word);
+            total_words += 1;
+            push_or_replace_reservoir_word(
+                &mut reservoir,
+                word,
+                sample_target,
+                &mut rng,
+                total_words,
+            );
+        }
+    }
+
+    Ok((reservoir, total_words, source_counter.finish()))
+}
+
+fn make_rng(seed: Option<u64>) -> StdRng {
+    StdRng::seed_from_u64(seed.unwrap_or(DEFAULT_SEED))
+}
+
+fn push_or_replace_reservoir_word(
+    reservoir: &mut Vec<String>,
+    word: &str,
+    target: usize,
+    rng: &mut StdRng,
+    total_words: usize,
+) {
+    if reservoir.len() < target {
+        reservoir.push(word.to_owned());
+        return;
+    }
+
+    let sample_index = rng.random_range(0..total_words);
+    if sample_index < target {
+        reservoir[sample_index] = word.to_owned();
+    }
+}
+
+fn build_sample_stats(reservoir: &[String]) -> crate::modes::synthesise::counter::CorpusStats {
+    let mut sample_counter = CorpusStatsCounter::default();
+    for word in reservoir {
+        sample_counter.add_word(word);
+    }
+    sample_counter.finish()
 }
 
 #[cfg(test)]
@@ -158,7 +172,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        path.push(format!("keyvolve-sample-words-{stamp}.txt"));
+        path.push(format!("ikeya-sample-words-{stamp}.txt"));
         fs::write(&path, contents).unwrap();
         path
     }

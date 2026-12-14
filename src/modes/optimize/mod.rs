@@ -1,5 +1,6 @@
 mod callback;
 mod config;
+mod constraints;
 mod evaluator;
 mod generate;
 mod mutate;
@@ -9,7 +10,6 @@ mod types;
 use crate::models::{Layout, ScoreResult};
 use crate::{
     evaluator::LayoutEvaluator,
-    modes::log_breakdown,
     output::{Side, write_layouts},
 };
 use cliffa::cli::AppHandle;
@@ -17,9 +17,11 @@ use darwin::{GeneticAlgorithm, Individual, NoopCrossover};
 use itertools::Itertools;
 use miette::Result;
 use rayon::prelude::*;
+use std::sync::Arc;
 
 pub use callback::*;
 pub use config::*;
+pub use constraints::*;
 pub use generate::*;
 pub use mutate::*;
 pub use placement::*;
@@ -36,6 +38,7 @@ pub fn optimize(
     app: AppHandle,
 ) -> Result<()> {
     use tracing::info;
+    let constraints = Arc::new(opt_cfg.compile()?);
     info!("Initializing genetic algorithm");
     let mut ga = GeneticAlgorithm::new(
         ga_cfg,
@@ -49,19 +52,31 @@ pub fn optimize(
     let output_path = opt_cfg.output.clone();
     let max_groups = opt_cfg.max_groups;
     let items_per_group = opt_cfg.items_per_group;
-    // Retained for the post-run penalty breakdown; the original moves into GA state.
-    let breakdown_evaluator = layout_evaluator.clone();
 
     GeneticAlgorithm::set_state(
         &mut ga,
         OptimizerState {
-            cache: opt_cfg.cache(),
             evaluator: layout_evaluator,
             app: app.clone(),
-            optimization: opt_cfg,
+            constraints: Arc::clone(&constraints),
+            mutation_count: opt_cfg.mutation_count,
         },
     );
-    ga.seed();
+    let mut repaired = 0;
+    ga.seed_with(|genome| {
+        if constraints.is_genome_valid(&genome) {
+            genome
+        } else {
+            repaired += 1;
+            constraints.repair(&genome, &mut rand::rng()).to_vec()
+        }
+    });
+    if repaired > 0 {
+        tracing::warn!(
+            repaired,
+            "Repaired imported layouts under current placement constraints"
+        );
+    }
 
     info!("Running genetic algorithm");
     let pools = ga.run();
@@ -76,11 +91,6 @@ pub fn optimize(
             (Layout::from_keys(&ind.genome), score, *pool)
         })
         .collect();
-
-    // Tuning aid: where the champion pays penalty and which term wins the tug-of-war.
-    if let Some((layout, score, _)) = rows.first() {
-        log_breakdown(&breakdown_evaluator, layout, score);
-    }
 
     // Only save layouts if run completed naturally; don't save on abortion.
     if app.should_finish() {
