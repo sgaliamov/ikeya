@@ -5,9 +5,9 @@ Whatever constraints shaped `QWERTY` back then, we're not stuck with them now.
 
 People have been trying to get away from `QWERTY` for a long time, coming up with new and improved layouts:
 
-*   [`Dvorak`](https://layouts.wiki/layouts/legacy/dvorak/),
-*   [`Colemak`](https://layouts.wiki/layouts/2000s/colemak/),
-*   [`Workman`](https://layouts.wiki/layouts/2010s/workman/).
+*   [`Dvorak`](https://layouts.wiki/layouts/legacy/dvorak/)
+*   [`Colemak`](https://layouts.wiki/layouts/2000s/colemak/)
+*   [`Workman`](https://layouts.wiki/layouts/2010s/workman/)
 
 And each of them has a claim to being *the* perfect layout that should replace `QWERTY`.
 The trouble is, it's impossible in principle to come up with a layout that's perfect for everybody,
@@ -80,7 +80,11 @@ Armed with FreeCAD, a 3D printer, YouTube, QMK, a soldering iron and patience, I
   <img src="https://raw.githubusercontent.com/sgaliamov/ikeya/post/docs/attachments/free-cad.png" alt="FreeCAD" width="50%">
 </p>
 
-And here's what I ended up with. <!-- TODO: photo -->
+And here's what I ended up with:
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/sgaliamov/ikeya/post/docs/attachments/keyboard.jpg" alt="keyboard" width="50%">
+</p>
 
 Yes, it's not perfect. Yes, there's room for improvement. Yes, it's ugly as hell.
 But it did get me past the things that had stopped me in the first place.

@@ -5,9 +5,9 @@
 
 Люди давно пытаются уйти от `QWERTY`, создавая новые, более совершенные раскладки:
 
-*   [`Dvorak`](https://layouts.wiki/layouts/legacy/dvorak/),
-*   [`Colemak`](https://layouts.wiki/layouts/2000s/colemak/),
-*   [`Workman`](https://layouts.wiki/layouts/2010s/workman/).
+*   [`Dvorak`](https://layouts.wiki/layouts/legacy/dvorak/)
+*   [`Colemak`](https://layouts.wiki/layouts/2000s/colemak/)
+*   [`Workman`](https://layouts.wiki/layouts/2010s/workman/)
 
 И каждая из них может претендовать на звание именно той идеальной раскладки, которая должна заменить `QWERTY`.
 Но проблема тут в том, что принципиально невозможно создать такую раскладку, которая была бы идеальна для всех,
@@ -80,7 +80,11 @@ zwcvb gm___
   <img src="attachments/free-cad.png" alt="FreeCAD" width="50%">
 </p>
 
-В итоге [получилось это](todo: фото).
+В итоге получилось это:
+
+<p align="center">
+  <img src="attachments/keyboard.jpg" alt="keyboard" width="50%">
+</p>
 
 Да, не идеал. Да, есть куда расти. Да, откровенно уродливо.
 Но это позволяло мне обойти первоначальные блокеры.
