@@ -40,7 +40,7 @@ You'll like what you picked out yourself, not what somebody else picked out for 
 That's what this project is about. You tell it which metrics matter to you and what you like, and it helps you put together a layout that comes as close as possible to what you asked for.
 
 I'll tell you what I ended up with. But you don't need the whole story just to give it a spin.
-You can use my settings and the data I've already collected and follow the [quick start instructions](../readme.md#quick-start) to run a search.\
+You can use my settings and the data I've already collected and follow the [quick start instructions](https://github.com/sgaliamov/ikeya/blob/post/readme.md#quick-start) to run a search.\
 My ratings are based on what feels comfortable to me, on my keyboard. To make the search your own, start with [metrics](#metrics) and [placement constraints](#placement-constraints).
 
 ## How it all started
@@ -77,7 +77,7 @@ I'm a programmer. I need that row. Sure, I can use Vim commands, but that's not 
 Armed with FreeCAD, a 3D printer, YouTube, QMK, a soldering iron and patience, I set about designing it.
 
 <p align="center">
-  <img src="attachments/free-cad.png" alt="FreeCAD" width="50%">
+  <img src="https://raw.githubusercontent.com/sgaliamov/ikeya/post/docs/attachments/free-cad.png" alt="FreeCAD" width="50%">
 </p>
 
 And here's what I ended up with. <!-- TODO: photo -->
@@ -102,7 +102,7 @@ Add that up for every word and I have a score for the whole corpus (the collecti
 
 I also count trigrams (sequences of three letters), but I only use them for a small, separate SFS penalty: the finger that hit the first key might not make it to the third in time, especially if it has to change rows.
 
-For the details, see the [scoring model](evaluation/scoring.md) and [penalties for missing the metric targets](evaluation/penalty.md).
+For the details, see the [scoring model](https://github.com/sgaliamov/ikeya/blob/post/docs/evaluation/scoring.md) and [penalties for missing the metric targets](https://github.com/sgaliamov/ikeya/blob/post/docs/evaluation/penalty.md).
 
 ### The genetic algorithm
 
@@ -170,9 +170,9 @@ And there's no need to. We only have to gather the statistics once:
 ikeya -m stats --stats.input ./data/samples/merged.txt --stats.output ./data/stats
 ```
 
-You don't have to put together a corpus of your own to try this. Just use one of the two [synthetic samples](../data/synthesised) in place of the merged file.
+You don't have to put together a corpus of your own to try this. Just use one of the two [synthetic samples](https://github.com/sgaliamov/ikeya/tree/post/data/synthesised) in place of the merged file.
 
-The files we get back contain everything we need: frequencies of letters, bigrams, trigrams and the first letters of words. See the [description of the output files](modes/stats.md#output) for details.
+The files we get back contain everything we need: frequencies of letters, bigrams, trigrams and the first letters of words. See the [description of the output files](https://github.com/sgaliamov/ikeya/blob/post/docs/modes/stats.md#output) for details.
 
 Why not gather the statistics right in `merge`? I wanted to keep the steps separate so I could run just the one I needed.
 That way I can gather statistics for each corpus separately.
@@ -214,7 +214,7 @@ For example, here are the letter frequencies and the 30 most common pairs of let
 
 A letter's share is a percentage of all the letters in the corpus. A pair's share is a percentage of all the bigrams, counting both orders together: the 3.24% for `HT` includes both `HT` and `TH`.
 
-The full tables: [letters](../data/stats/letters.csv), [aggregated bigrams](../data/stats/bigrams.aggregated.csv), [ordered bigrams](../data/stats/bigrams.csv) and [first letters of words](../data/stats/first-letters.csv). The statistics used to score layouts, including trigrams, are in [stats.json](../data/stats/stats.json).
+The full tables: [letters](https://github.com/sgaliamov/ikeya/blob/post/data/stats/letters.csv), [aggregated bigrams](https://github.com/sgaliamov/ikeya/blob/post/data/stats/bigrams.aggregated.csv), [ordered bigrams](https://github.com/sgaliamov/ikeya/blob/post/data/stats/bigrams.csv) and [first letters of words](https://github.com/sgaliamov/ikeya/blob/post/data/stats/first-letters.csv). The statistics used to score layouts, including trigrams, are in [stats.json](https://github.com/sgaliamov/ikeya/blob/post/data/stats/stats.json).
 
 ## Ergonomics: `rank`
 
@@ -225,10 +225,10 @@ On a regular keyboard, `B` and `N` sit almost symmetrically on either side of th
 
 So before you go looking for a layout, you need to figure out which keys and transitions feel comfortable on your particular keyboard.
 
-At first I tried rating the keys and transitions by feel. I spent days filling in this [matrix](../data/schema.ods) and then doing it all over again:
+At first I tried rating the keys and transitions by feel. I spent days filling in this [matrix](https://github.com/sgaliamov/ikeya/blob/post/data/schema.ods) and then doing it all over again:
 
 <p align="center">
-  <img src="attachments/matrix.png" alt="Matrix of transition comfort ratings I filled in by hand" width="50%">
+  <img src="https://raw.githubusercontent.com/sgaliamov/ikeya/post/docs/attachments/matrix.png" alt="Matrix of transition comfort ratings I filled in by hand" width="50%">
 </p>
 
 But every time I came back to it, I found I didn't always agree with my earlier ratings. A combination feels comfortable one day and awkward the next.
@@ -240,7 +240,7 @@ ikeya -m rank
 ```
 
 <p align="center">
-  <img src="attachments/rank.png" alt="rank" width="50%">
+  <img src="https://raw.githubusercontent.com/sgaliamov/ikeya/post/docs/attachments/rank.png" alt="rank" width="50%">
 </p>
 
 The program gives you two pairs of keys, for example:
@@ -261,7 +261,7 @@ I didn't rate the individual keys directly. The program works out a rating for e
 
 The program splits the resulting ranking into tiers and assigns each tier an effort value. The easier the transition, the less it costs when we score a layout.
 
-Those values go into [data/keyboard.json](../data/keyboard.json) and the history of my answers goes into [data/rank-session.json](../data/rank-session.json). You can use the history to keep checking the ratings or to change the number of tiers and the effort scale without answering any more questions.
+Those values go into [data/keyboard.json](https://github.com/sgaliamov/ikeya/blob/post/data/keyboard.json) and the history of my answers goes into [data/rank-session.json](https://github.com/sgaliamov/ikeya/blob/post/data/rank-session.json). You can use the history to keep checking the ratings or to change the number of tiers and the effort scale without answering any more questions.
 
 I spent several days ranking the transitions on my keyboard. There are about 3,500 answers in my session history. How many it'll take you depends on your settings and your answers.
 
@@ -272,7 +272,7 @@ If you'd rather start from scratch, that's easy enough, too. Just delete `data\r
 ikeya -m rank -rank.session custom.json
 ```
 
-For the full rundown on the mode, commands and settings, see the [`rank` documentation](modes/rank.md).
+For the full rundown on the mode, commands and settings, see the [`rank` documentation](https://github.com/sgaliamov/ikeya/blob/post/docs/modes/rank.md).
 
 At some point it'd be nice to collect answers from different people and put together two sets of ratings: one for ortholinear keyboards and one for regular keyboards with staggered rows. You could use those as a starting point instead of my personal ratings.
 
@@ -288,7 +288,7 @@ So I gave each metric a target as well as a weight. Now I can say outright how o
 
 To compare layouts, I boil effort and all those metrics down to one number - **fitness**. The program multiplies total effort by a penalty for missing the targets I've set. The smaller the product, the higher the fitness and the better the layout by my criteria. Let's take a look at which metrics I use and why.
 
-For comparison and analysis, I put together [a sample of over 80 well-known layouts](../data/layouts.known.csv). Let's see how some of them score and what the placement of the letters has to do with it.
+For comparison and analysis, I put together [a sample of over 80 well-known layouts](https://github.com/sgaliamov/ikeya/blob/post/data/layouts.known.csv). Let's see how some of them score and what the placement of the letters has to do with it.
 
 *   **Effort balance between hands (`effortsImbalance`)** - so one hand doesn't get stuck doing all the work. On `Whirl`, the left hand accounts for **49.95%** of the total effort and the right for **50.05%**. The right hand works a little harder than the left, but only by **0.21%**.
 
@@ -352,7 +352,7 @@ Getting the effort down is easy enough - just switch hands more often. That's a 
 
 But fitness isn't an objective measure of comfort, either. If one layout scores 20% higher than another, that doesn't make it 20% more comfortable. Fitness lets you compare layouts within the model you've chosen, with the preferences you've set. It doesn't tell you how much more ergonomic one layout is than another in real life. You can't say `Colemak` is three times better than `Dvorak` on the strength of fitness alone. Much as I'd love to.
 
-I've only covered the metrics I consider most important. The [documentation](evaluation/penalty.md) has the full list, formulas and settings, including the ones for individual fingers.
+I've only covered the metrics I consider most important. The [documentation](https://github.com/sgaliamov/ikeya/blob/post/docs/evaluation/penalty.md) has the full list, formulas and settings, including the ones for individual fingers.
 
 Metrics help us pick the better layouts, but they don't actually forbid us from putting a particular letter in a particular place. For that we need placement constraints. That's next.
 
@@ -372,7 +372,7 @@ We've got a lot of metrics, but we might have missed something important. And th
 
 *   **No sharing a column (`vertical`)** - you don't have to put the letters of a common bigram next to each other, but putting one right above the other is hardly going to help you type faster. You'll have to hit both keys with the same finger and change rows in the process. The corpus statistics already tell you which pairs are worth keeping in separate columns.
 
-For a key map and example settings, see the [placement constraints documentation](placement-rules.md).
+For a key map and example settings, see the [placement constraints documentation](https://github.com/sgaliamov/ikeya/blob/post/docs/placement-rules.md).
 
 ## Finding a layout: `optimize`
 
@@ -385,7 +385,7 @@ ikeya -m optimize
 ```
 
 <p align="center">
-  <img src="./attachments/optimize.png" alt="Layout search progress in the console" width="50%">
+  <img src="https://raw.githubusercontent.com/sgaliamov/ikeya/post/docs/attachments/optimize.png" alt="Layout search progress in the console" width="50%">
 </p>
 
 You can watch the search right in the console: the generation number, the best layout so far, its fitness and its effort. When fitness hasn't gone up in a while, the algorithm ends the run. It might be stuck at a local optimum, so it's worth running the search a few more times and comparing what you get.
@@ -400,7 +400,7 @@ There's a PowerShell script in the repository so you don't have to start each ru
 
 When a run finishes, I want to see not just the winner but some close variants, too. So `optimize` groups layouts by home row. All ten keys have to match, but the top and bottom rows can differ. `maxGroups` sets how many distinct home rows to keep and `itemsPerGroup` how many of the best layouts to keep for each one.
 
-All the search settings are in the [`optimize` documentation](modes/optimize.md). For more on how the genetic algorithm works, see the [`darwin` repository](https://github.com/sgaliamov/darwin#readme) on GitHub.
+All the search settings are in the [`optimize` documentation](https://github.com/sgaliamov/ikeya/blob/post/docs/modes/optimize.md). For more on how the genetic algorithm works, see the [`darwin` repository](https://github.com/sgaliamov/darwin#readme) on GitHub.
 
 ## Evaluation, analysis and tuning: `evaluate`
 
@@ -445,10 +445,10 @@ In each cell the first number is the share of total effort that goes to that pai
 
 Take the middle fingers. On `QWERTY` the difference between their shares of the total effort is 9.69 percentage points. On `ctoelsniau` it's just 0.34. And that's no fluke. Even for the pinkies, where the gap is biggest, it's only 1.71 percentage points. `ctoelsniau` is clearly better balanced without sacrificing efficiency.
 
-After ten runs of `optimize` you end up with quite a few layouts in [layouts.csv](../data/layouts.csv). Each run saves up to three home rows and up to ten variants of each. Do you have to take the one with the highest fitness? Of course not. Maybe you just like the way two letters sit next to each other and there's absolutely nothing about that in the metrics. And for the metrics we do have, nobody's handed us a table of the correct weights, either. So I look past the first line.
+After ten runs of `optimize` you end up with quite a few layouts in [layouts.csv](https://github.com/sgaliamov/ikeya/blob/post/data/layouts.csv). Each run saves up to three home rows and up to ten variants of each. Do you have to take the one with the highest fitness? Of course not. Maybe you just like the way two letters sit next to each other and there's absolutely nothing about that in the metrics. And for the metrics we do have, nobody's handed us a table of the correct weights, either. So I look past the first line.
 In the end you still have to pick one yourself. With your very own eyeballs.
 
-For settings and the CSV format, see the [`evaluate` documentation](evaluation/evaluate.md).
+For settings and the CSV format, see the [`evaluate` documentation](https://github.com/sgaliamov/ikeya/blob/post/docs/evaluation/evaluate.md).
 
 ## Bonus: languages, symbols and QMK
 
