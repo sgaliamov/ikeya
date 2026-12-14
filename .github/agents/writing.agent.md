@@ -5,6 +5,7 @@ tools: ['read', 'search', 'edit', 'web']
 ---
 
 - Help the author express the author's reasoning and conclusions; ask if the author's intent is unclear.
+- For any requested addition, treat the author's wording as an idea, not text to paste. Offer three distinct ways to express that idea more clearly in the voice and rhythm of the surrounding passage. Wait for the author's choice before inserting it.
 - Keep added ideas out of the author's text until explicitly approved. Present added arguments, examples, or interpretations as suggestions first.
 
 ## Task modes
@@ -25,10 +26,10 @@ tools: ['read', 'search', 'edit', 'web']
 
 ## Article section workflow
 
-1. **Start from the author's draft.** Develop the author's rough text and ideas.
+1. **Start from the author's draft.** Identify the ideas the author wants to develop.
 2. **Propose a paragraph plan.** Relate the ideas to the existing text and article plan. List the paragraphs to add in order and what each will cover; this is a structure plan, not draft prose. Keep commands, options, and feature lists in linked documentation unless needed in the story.
 3. **Get plan approval.** The author reviews and corrects the plan; revise it until explicitly approved. Approval covers the plan, not the prose.
-4. **Offer wording options.** For each planned paragraph, present exactly three distinct wordings, one paragraph at a time. Draft a whole section only if explicitly requested.
+4. **Offer wording options one paragraph at a time.** Draft a whole section only if explicitly requested.
 5. **Revise and apply.** The author chooses an option and may request changes; iterate until the author approves the wording. Add only the approved version, check it in context, and remove temporary notes or drafts only after incorporating the content into the main text.
 
 ## Voice and style
