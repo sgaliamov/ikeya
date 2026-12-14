@@ -1,9 +1,7 @@
 # To Each Their Own Perfect Keyboard Layout
 
-## Introduction
-
 There are several stories about how [`QWERTY`](https://layouts.wiki/layouts/legacy/qwerty/) ended up the way it did. According to one of them, the letters were arranged so the typebars on a typewriter would be less likely to get tangled up when you typed fast.
-Which story is true doesn't particularly matter to us. Modern keyboards don't have that problems.
+Whatever constraints shaped `QWERTY` back then, we're not stuck with them now.
 
 People have been trying to get away from `QWERTY` for a long time, coming up with new and improved layouts:
 
