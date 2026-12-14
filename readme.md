@@ -2,6 +2,8 @@
 
 Keyboard layout optimizer. Evolves 30-slot layouts using an island-model genetic algorithm.
 
+Read [the story behind ikeya](docs/post.en.md).
+
 ## What it does
 
 Scores candidate layouts against a bigram-weighted corpus, then evolves them toward lower effort, balanced hand use, and good roll patterns.
